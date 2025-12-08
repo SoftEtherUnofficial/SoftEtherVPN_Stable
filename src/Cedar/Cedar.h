@@ -220,36 +220,86 @@
 #define	MAX_HUB_LINKS				VPN_GP(GP_MAX_HUB_LINKS, 1024)	// Maximum number of Cascade that can be registered
 #define	MAX_HUB_ADMIN_OPTIONS		4096	// Maximum number of Virtual HUB management options that can be registered
 
-#ifndef	USE_STRATEGY_LOW_MEMORY
+// ============================================================================
+// MEMORY AND QUEUE BUDGET CONFIGURATION
+// ============================================================================
+// iOS Network Extension: STRICT 50MB memory limit (jetsam kills at 50.001MB)
+// Desktop/Server: No practical limit
+// Low Memory: Embedded systems with constrained RAM
+// ============================================================================
+
+#ifdef UNIX_IOS
+// ----------------------------------------------------------------------------
+// iOS: Optimized for 50MB memory limit + high-latency (300ms RTT) connections
+// ----------------------------------------------------------------------------
+// Memory budget: ~15MB for C layer, leaving ~35MB for Swift + system
+// BDP at 100Mbps/300ms RTT = 3.75MB needed for full throughput
+// ----------------------------------------------------------------------------
+#define	MEM_FIFO_REALLOC_MEM_SIZE	VPN_GP(GP_MEM_FIFO_REALLOC_MEM_SIZE, (32 * 1024))	// 32KB threshold for FIFO shrinking
+#define	QUEUE_BUDGET				VPN_GP(GP_QUEUE_BUDGET, 2048)						// 2048 blocks (~3MB max)
+#define	FIFO_BUDGET					VPN_GP(GP_FIFO_BUDGET, (10 * 1024 * 1024))			// 10MB FIFO budget
+
+#elif !defined(USE_STRATEGY_LOW_MEMORY)
+// Desktop/Server: High performance
 #define	MEM_FIFO_REALLOC_MEM_SIZE	VPN_GP(GP_MEM_FIFO_REALLOC_MEM_SIZE, (65536 * 10))
 #define	QUEUE_BUDGET				VPN_GP(GP_QUEUE_BUDGET, 2048)
 #define	FIFO_BUDGET					VPN_GP(GP_FIFO_BUDGET, 1600 * 1600 * 4)
+
 #else	// USE_STRATEGY_LOW_MEMORY
+// Embedded/Low memory systems
 #define	MEM_FIFO_REALLOC_MEM_SIZE	VPN_GP(GP_MEM_FIFO_REALLOC_MEM_SIZE, (65536))
 #define	QUEUE_BUDGET				VPN_GP(GP_QUEUE_BUDGET, 1024)
 #define	FIFO_BUDGET					VPN_GP(GP_FIFO_BUDGET, 1000000)
-#endif	// USE_STRATEGY_LOW_MEMORY
+
+#endif	// UNIX_IOS / USE_STRATEGY_LOW_MEMORY
 
 #define	MAX_PACKET_SIZE				1600	// Maximum packet size
-#define	UDP_BUF_SIZE				(32 * 1024) // Aim of the UDP packet size
 
-#ifndef	USE_STRATEGY_LOW_MEMORY
+#ifdef UNIX_IOS
+#define	UDP_BUF_SIZE				(16 * 1024)		// 16KB UDP buffer (iOS)
+#else
+#define	UDP_BUF_SIZE				(32 * 1024)		// 32KB UDP buffer (Desktop)
+#endif
+
+#ifdef UNIX_IOS
+// iOS: Tuned for memory constraint + high throughput
+#define	MAX_SEND_SOCKET_QUEUE_SIZE	VPN_GP(GP_MAX_SEND_SOCKET_QUEUE_SIZE, (1 * 1024 * 1024))	// 1MB send queue
+#define	MIN_SEND_SOCKET_QUEUE_SIZE	VPN_GP(GP_MIN_SEND_SOCKET_QUEUE_SIZE, (256 * 1024))			// 256KB min
+#define	MAX_STORED_QUEUE_NUM		VPN_GP(GP_MAX_STORED_QUEUE_NUM, 1024)						// 1024 blocks
+#define	MAX_BUFFERING_PACKET_SIZE	VPN_GP(GP_MAX_BUFFERING_PACKET_SIZE, (3 * 1024 * 1024))		// 3MB buffering
+
+#elif !defined(USE_STRATEGY_LOW_MEMORY)
 #define	MAX_SEND_SOCKET_QUEUE_SIZE	VPN_GP(GP_MAX_SEND_SOCKET_QUEUE_SIZE, (1600 * 1600 * 1))	// Maximum transmit queue size
 #define	MIN_SEND_SOCKET_QUEUE_SIZE	VPN_GP(GP_MIN_SEND_SOCKET_QUEUE_SIZE, (1600 * 200 * 1))	// Minimum transmit queue size
 #define	MAX_STORED_QUEUE_NUM		VPN_GP(GP_MAX_STORED_QUEUE_NUM, 1024)		// The number of queues that can be stored in each session
 #define	MAX_BUFFERING_PACKET_SIZE	VPN_GP(GP_MAX_BUFFERING_PACKET_SIZE, (1600 * 1600))	// Maximum packet size can be buffered
+
 #else	// USE_STRATEGY_LOW_MEMORY
 #define	MAX_SEND_SOCKET_QUEUE_SIZE	VPN_GP(GP_MAX_SEND_SOCKET_QUEUE_SIZE, (1600 * 200 * 1))	// Maximum transmit queue size
 #define	MIN_SEND_SOCKET_QUEUE_SIZE	VPN_GP(GP_MIN_SEND_SOCKET_QUEUE_SIZE, (1600 * 50 * 1))	// Minimum transmit queue size
 #define	MAX_STORED_QUEUE_NUM		VPN_GP(GP_MAX_STORED_QUEUE_NUM, 384)		// The number of queues that can be stored in each session
 #define	MAX_BUFFERING_PACKET_SIZE	VPN_GP(GP_MAX_BUFFERING_PACKET_SIZE, (1600 * 300 * 1))	// Maximum packet size can be buffered
-#endif	// USE_STRATEGY_LOW_MEMORY
 
-#define	MAX_SEND_SOCKET_QUEUE_NUM	VPN_GP(GP_MAX_SEND_SOCKET_QUEUE_NUM, 128)		// Maximum number of transmission queue items per processing
+#endif	// UNIX_IOS / USE_STRATEGY_LOW_MEMORY
+
+#ifdef UNIX_IOS
+#define	MAX_SEND_SOCKET_QUEUE_NUM	VPN_GP(GP_MAX_SEND_SOCKET_QUEUE_NUM, 64)		// 64 packets/iteration (iOS)
+#else
+#define	MAX_SEND_SOCKET_QUEUE_NUM	VPN_GP(GP_MAX_SEND_SOCKET_QUEUE_NUM, 128)	// 128 packets/iteration (Desktop)
+#endif
+
 #define	MAX_TCP_CONNECTION			32		// The maximum number of TCP connections
 #define	NUM_TCP_CONNECTION_FOR_UDP_RECOVERY	2	// Maximum number of connections when using UDP recovery
+
+#ifdef UNIX_IOS
+// iOS: Fast polling for throughput (2ms), but Select returns immediately when data ready
+#define	SELECT_TIME					VPN_GP(GP_SELECT_TIME, 2)			// 2ms polling
+#define	SELECT_TIME_FOR_NAT			VPN_GP(GP_SELECT_TIME_FOR_NAT, 2)	// 2ms for NAT
+#else
 #define	SELECT_TIME					VPN_GP(GP_SELECT_TIME, 256)
 #define	SELECT_TIME_FOR_NAT			VPN_GP(GP_SELECT_TIME_FOR_NAT, 30)
+#endif
+
 #define	SELECT_TIME_FOR_DELAYED_PKT	1		// If there is a delayed packet
 
 #define	TIMEOUT_MIN					(5 * 1000)	// Minimum timeout in seconds
@@ -348,7 +398,11 @@
 #define	KEEP_POLLING_INTERVAL	250					// KEEP polling interval
 
 // Constants
+#ifdef UNIX_IOS
+#define	RECV_BUF_SIZE				(256 * 1024)	// iOS: 256KB for fewer syscalls on high-bandwidth WiFi
+#else
 #define	RECV_BUF_SIZE				65536			// Buffer size to be received at a time
+#endif
 
 // Type of proxy
 #define	PROXY_DIRECT			0	// Direct TCP connection
@@ -671,9 +725,16 @@
 #define	NAT_TCP_SYNACK_SEND_TIMEOUT	250					// Sending TCP SYN+ACK interval
 #define	NAT_ICMP_TIMEOUT			(10 * 1000)			// ICMP timeout in seconds
 #define	NAT_ICMP_TIMEOUT_WITH_API	(3 * 1000)			// Timeout in seconds in the case of using the ICMP API
+#ifdef UNIX_IOS
+// iOS: Smaller NAT buffers (SecureNAT not used on client, but just in case)
+#define	NAT_SEND_BUF_SIZE			(32 * 1024)			// 32KB
+#define	NAT_RECV_BUF_SIZE			(32 * 1024)			// 32KB
+#define	NAT_TMPBUF_SIZE				(32 * 1024)			// 32KB
+#else
 #define	NAT_SEND_BUF_SIZE			(64 * 1024)			// TCP send buffer size
 #define	NAT_RECV_BUF_SIZE			(64 * 1024)			// TCP receive buffer size
 #define	NAT_TMPBUF_SIZE				(128 * 1024)		// TCP temporally memory area size
+#endif
 #define	NAT_ACK_KEEPALIVE_SPAN		(5 * 1000)			// ACK transmission interval for TCP keep alive
 #define	NAT_INITIAL_RTT_VALUE		500					// Initial RTT value
 #define	NAT_FIN_SEND_INTERVAL		1000				// FIN transmission interval
@@ -691,7 +752,11 @@
 #define	BEACON_SEND_INTERVAL		(5 * 1000)
 
 // Total size quota allowed in the queue for the combining the IP packet
-#define	IP_COMBINE_WAIT_QUEUE_SIZE_QUOTA	(50 * 1024 * 1024)
+#ifdef UNIX_IOS
+#define	IP_COMBINE_WAIT_QUEUE_SIZE_QUOTA	(2 * 1024 * 1024)	// iOS: 2MB (50MB would exceed entire memory limit!)
+#else
+#define	IP_COMBINE_WAIT_QUEUE_SIZE_QUOTA	(50 * 1024 * 1024)	// Desktop: 50MB
+#endif
 
 // Header size constant
 #define	MAC_HEADER_SIZE				(sizeof(MAC_HEADER))

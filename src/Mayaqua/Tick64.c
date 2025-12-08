@@ -118,12 +118,32 @@
 #include <errno.h>
 #include <Mayaqua/Mayaqua.h>
 
+#ifdef UNIX_IOS
+// iOS-specific timer implementation using mach_absolute_time
+#include <mach/mach_time.h>
+
+static mach_timebase_info_data_t timebase_info = {0, 0};
+static uint64_t start_time = 0;
+static int tick64_initialized = 0;
+
+static void tick64_init_once(void) {
+    if (!tick64_initialized) {
+        mach_timebase_info(&timebase_info);
+        start_time = mach_absolute_time();
+        tick64_initialized = 1;
+    }
+}
+#endif	// UNIX_IOS
+
 static TICK64 *tk64 = NULL;
 static EVENT *halt_tick_event = NULL;
 
 // Get the high-resolution time
 UINT64 TickHighres64()
 {
+#ifdef UNIX_IOS
+	return Tick64();
+#else
 	UINT64 ret = 0;
 
 #ifdef	OS_WIN32
@@ -137,10 +157,20 @@ UINT64 TickHighres64()
 #endif	// OS_WIN32
 
 	return ret;
+#endif	// UNIX_IOS
 }
 
 UINT64 TickHighresNano64(bool raw)
 {
+#ifdef UNIX_IOS
+	tick64_init_once();
+	
+	uint64_t current = mach_absolute_time();
+	uint64_t elapsed = current - start_time;
+	
+	// Convert to nanoseconds
+	return elapsed * timebase_info.numer / timebase_info.denom;
+#else
 	UINT64 ret = 0;
 
 #ifdef	OS_WIN32
@@ -154,11 +184,16 @@ UINT64 TickHighresNano64(bool raw)
 #endif	// OS_WIN32
 
 	return ret;
+#endif	// UNIX_IOS
 }
 
 // Convert the Tick value to time
 UINT64 Tick64ToTime64(UINT64 tick)
 {
+#ifdef UNIX_IOS
+	// iOS: Simple passthrough since we don't maintain time adjustment table
+	return tick;
+#else
 	UINT64 ret = 0;
 	if (tick == 0)
 	{
@@ -183,6 +218,7 @@ UINT64 Tick64ToTime64(UINT64 tick)
 		ret++;
 	}
 	return ret;
+#endif	// UNIX_IOS
 }
 
 // Convert the Tick value to time
@@ -194,9 +230,21 @@ UINT64 TickToTime(UINT64 tick)
 // Get the Tick value
 UINT64 Tick64()
 {
-#ifdef	OS_WIN32
+#ifdef UNIX_IOS
+	// iOS: Use mach_absolute_time for high-precision monotonic clock
+	tick64_init_once();
+	
+	uint64_t current = mach_absolute_time();
+	uint64_t elapsed = current - start_time;
+	
+	// Convert to nanoseconds
+	uint64_t elapsed_ns = elapsed * timebase_info.numer / timebase_info.denom;
+	
+	// Convert to milliseconds
+	return elapsed_ns / 1000000ULL;
+#elif defined(OS_WIN32)
 	return Win32FastTick64();
-#else	// OS_WIN32
+#else	// Standard Unix
 	UINT64 tick64;
 	if (tk64 == NULL)
 	{
@@ -208,7 +256,7 @@ UINT64 Tick64()
 	}
 	Unlock(tk64->TickLock);
 	return tick64;
-#endif	// OS_WIN32
+#endif
 }
 
 // Real-time clock measuring thread
@@ -383,6 +431,10 @@ void InitTick64()
 // Release of the Tick64
 void FreeTick64()
 {
+#ifdef UNIX_IOS
+	// iOS: No cleanup needed for mach_absolute_time
+	tick64_initialized = 0;
+#else
 	UINT i;
 	if (tk64 == NULL)
 	{
@@ -409,5 +461,6 @@ void FreeTick64()
 
 	ReleaseEvent(halt_tick_event);
 	halt_tick_event = NULL;
+#endif	// UNIX_IOS
 }
 

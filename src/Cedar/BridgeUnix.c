@@ -4,6 +4,11 @@
 // SoftEther VPN Server, Client and Bridge are free software under the Apache License, Version 2.0.
 // 
 // Copyright (c) Daiyuu Nobori.
+
+// iOS archive build forward declarations
+#ifdef UNIX_IOS
+void FreeTap(void *tap);
+#endif
 // Copyright (c) SoftEther VPN Project, University of Tsukuba, Japan.
 // Copyright (c) SoftEther Corporation.
 // Copyright (c) all contributors on SoftEther VPN project in GitHub.

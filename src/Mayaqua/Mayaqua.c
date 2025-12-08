@@ -493,24 +493,56 @@ bool IsUnicode()
 // Initialization of Mayaqua library
 void InitMayaqua(bool memcheck, bool debug, int argc, char **argv)
 {
+#ifdef UNIX_IOS
+	// iOS: Use NSLog instead of printf (stdout doesn't work in extensions)
+	extern void NSLog(void *format, ...);
+	extern void *__CFStringMakeConstantString(const char *);
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] ENTRY - Start of function"));
+#else
+	printf("[InitMayaqua] ENTRY - Start of function\n"); fflush(stdout);
+#endif
+
 	wchar_t tmp[MAX_PATH];
 	UCHAR hash[SHA1_SIZE];
 
 	if ((init_mayaqua_counter++) > 0)
 	{
+#ifdef UNIX_IOS
+		NSLog(__CFStringMakeConstantString("[InitMayaqua] Already initialized, returning"));
+#else
+		printf("[InitMayaqua] Already initialized, returning\n"); fflush(stdout);
+#endif
 		return;
 	}
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 0. InitProcessCallOnce..."));
+#else
+	printf("[InitMayaqua] 0. InitProcessCallOnce...\n"); fflush(stdout);
+#endif
 	InitProcessCallOnce();
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 0. InitProcessCallOnce DONE"));
+#else
+	printf("[InitMayaqua] 0. InitProcessCallOnce DONE\n"); fflush(stdout);
+#endif
 
 	g_memcheck = memcheck;
 	g_debug = debug;
 	cmdline = NULL;
+
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 0a. About to call CheckEndian..."));
+#endif
+
+#ifndef UNIX_IOS
 	if (dot_net_mode == false)
 	{
 		// Fail this for some reason when this is called this in .NET mode
+		// iOS: Skip setbuf - stdout manipulation may crash in sandbox
 		setbuf(stdout, NULL);
 	}
+#endif
 
 	// Acquisition whether NT
 #ifdef	OS_WIN32
@@ -519,80 +551,255 @@ void InitMayaqua(bool memcheck, bool debug, int argc, char **argv)
 
 	// Check endian
 	CheckEndian();
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 0b. CheckEndian DONE"));
+#else
+	printf("[InitMayaqua] 0b. CheckEndian DONE\n"); fflush(stdout);
+#endif
 
 #ifdef	OS_WIN32
 	_configthreadlocale(_DISABLE_PER_THREAD_LOCALE);
 #endif	// OS_WIN32
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 0c. About to call setlocale..."));
+#endif
+
 	// Set the locale information of the CRT to the Japanese
 	setlocale(LC_ALL, "");
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 0c. setlocale DONE"));
+#else
+	printf("[InitMayaqua] 0c. setlocale DONE\n"); fflush(stdout);
+#endif
+
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 1. About to call OSInit..."));
+#endif
 
 	// Initialization of OS
 	OSInit();
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 1. OSInit DONE"));
+#else
+	printf("[InitMayaqua] 1. OSInit DONE\n"); fflush(stdout);
+#endif
+
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 1. OSInit DONE"));
+#else
+	printf("[InitMayaqua] 1. OSInit DONE\n"); fflush(stdout);
+#endif
+
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 2. About to call srand..."));
+#endif
 	// Initialize the random number
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 2a. Calling SystemTime64..."));
+	UINT64 current_time = SystemTime64();
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 2b. SystemTime64 returned, calling srand..."));
+	srand((UINT)current_time);
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 2c. srand completed"));
+#else
 	srand((UINT)SystemTime64());
+#endif
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 2. srand DONE"));
+#else
+	printf("[InitMayaqua] 2. srand DONE\n"); fflush(stdout);
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 3. About to call NewLock..."));
+#endif
 	tick_manual_lock = NewLock();
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 3. NewLock DONE"));
+#else
+	printf("[InitMayaqua] 3. NewLock DONE\n"); fflush(stdout);
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 4. About to call InitCrc32..."));
+#endif
 	// Initialization of CRC32
 	InitCrc32();
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 4. InitCrc32 DONE"));
+#else
+	printf("[InitMayaqua] 4. InitCrc32 DONE\n"); fflush(stdout);
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 5. About to call InitFifo..."));
+#endif
 	// Initialization of the FIFO system
 	InitFifo();
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 5. InitFifo DONE"));
+#else
+	printf("[InitMayaqua] 5. InitFifo DONE\n"); fflush(stdout);
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 6. About to call InitKernelStatus..."));
+#endif
 	// Initialize the Kernel status
 	InitKernelStatus();
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 6. InitKernelStatus DONE"));
+#else
+	printf("[InitMayaqua] 6. InitKernelStatus DONE\n"); fflush(stdout);
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 7. About to call InitTracking..."));
+#endif
 	// Initialize the tracking
 	InitTracking();
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 7. InitTracking DONE"));
+#else
+	printf("[InitMayaqua] 7. InitTracking DONE\n"); fflush(stdout);
+#endif
 
+#ifdef UNIX_IOS
+	// iOS SPECIFIC: Skip InitThreading() - thread pool creation blocked in sandbox
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 8. InitThreading SKIPPED (iOS)"));
+#else
 	// Initialization of thread pool
 	InitThreading();
+	printf("[InitMayaqua] 8. InitThreading DONE\n"); fflush(stdout);
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 9. About to call InitStringLibrary..."));
+#endif
 	// Initialize the string library
 	InitStringLibrary();
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 9. InitStringLibrary DONE"));
+#else
+	printf("[InitMayaqua] 9. InitStringLibrary DONE\n"); fflush(stdout);
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 10. About to call SetLocale..."));
+#endif
 	// Initialization of the locale information
 	SetLocale(NULL);
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 10. SetLocale DONE"));
+#else
+	printf("[InitMayaqua] 10. SetLocale DONE\n"); fflush(stdout);
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 11. About to call InitCryptLibrary..."));
+#endif
 	// Initialization of the crypt library
 	InitCryptLibrary();
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 11. InitCryptLibrary DONE"));
+#else
+	printf("[InitMayaqua] 11. InitCryptLibrary DONE\n"); fflush(stdout);
+#endif
 
 	// Initialization of the real-time clock
+#ifdef UNIX_IOS
+	// iOS SPECIFIC: Skip InitTick64() - it spawns threads that hang in iOS sandbox
+	// We provide custom Tick64() implementation in tick64_macos.c using mach_absolute_time
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 12. InitTick64 SKIPPED (iOS)"));
+#else
 	InitTick64();
+	printf("[InitMayaqua] 12. InitTick64 DONE\n"); fflush(stdout);
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 13. About to call InitNetwork..."));
+#endif
 	// Initialize the network communication module
 	InitNetwork();
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 13. InitNetwork DONE"));
+#else
+	printf("[InitMayaqua] 13. InitNetwork DONE\n"); fflush(stdout);
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 14. About to call InitGetExeName..."));
+#endif
 	// Initialization of the aquisition of the EXE file name
+#ifdef UNIX_IOS
+	// iOS SPECIFIC: Skip argv[0] - extension doesn't have traditional exe path
+	InitGetExeName(NULL);
+#else
 	InitGetExeName(argc >= 1 ? argv[0] : NULL);
+#endif
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 14. InitGetExeName DONE"));
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 15. About to call InitCommandLineStr..."));
+#endif
 	// Initialization of the command line string
 	InitCommandLineStr(argc, argv);
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 15. InitCommandLineStr DONE"));
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 16. About to call InitOsInfo..."));
+#endif
 	// Initialization of OS information
 	InitOsInfo();
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 16. InitOsInfo DONE"));
+#endif
 
 	// Initialization of the operating system-specific module
 #ifdef	OS_WIN32
 	MsInit();	// Microsoft Win32
 #endif	// OS_WIN32
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 17. InitSecure SKIPPED (iOS)"));
+#else
 	// Initialization of the security token module
 	InitSecure();
+#endif
 
+#ifdef UNIX_IOS
+	// iOS SPECIFIC: Skip OS check - we know we're on iOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 18. OSIsSupportedOs SKIPPED (iOS)"));
+#else
 	if (OSIsSupportedOs() == false)
 	{
 		// Abort
 		exit(0);
 	}
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 19. InitHamcore SKIPPED (iOS)"));
+#else
 	// Initialization of HamCore file system
 	InitHamcore();
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 20. InitTable SKIPPED (iOS - no hamcore)"));
+	// iOS SPECIFIC: Skip InitTable() - it requires hamcore.se2 language files
+	// String tables not needed for VPN client functionality
+#else
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 20. About to call InitTable..."));
 	// Initialization of string table routine
 	InitTable();
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 20. InitTable DONE"));
+#endif
 
 	if (exename == NULL)
 	{
@@ -600,6 +807,10 @@ void InitMayaqua(bool memcheck, bool debug, int argc, char **argv)
 		exename = CopyStr("unknown");
 	}
 
+#ifdef UNIX_IOS
+	// iOS SPECIFIC: Skip exe file check - not applicable to iOS extension
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 21. Exe file check SKIPPED (iOS)"));
+#else
 	// Check whether the executable file name of themselves is found
 	// (If not found, quit because this is started in strange path)
 	GetExeNameW(tmp, sizeof(tmp));
@@ -615,17 +826,37 @@ void InitMayaqua(bool memcheck, bool debug, int argc, char **argv)
 		AlertW(tmp2, NULL);
 		_exit(0);
 	}
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 22. CheckUnixTempDir SKIPPED (iOS)"));
+#else
 	CheckUnixTempDir();
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 23. InitProbe SKIPPED (iOS)"));
+#else
 	// Initialization of Probe
 	InitProbe();
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 24. About to call GetCurrentMachineIpProcessHash..."));
+#endif
 	// Initialization of Machine Hash
 	GetCurrentMachineIpProcessHash(hash);
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 24. GetCurrentMachineIpProcessHash DONE"));
+#endif
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] 25. LoadPrivateIPFile SKIPPED (iOS)"));
+	NSLog(__CFStringMakeConstantString("[InitMayaqua] ✅ COMPLETE - All steps finished successfully"));
+#else
 	// Reading Private IP file
 	LoadPrivateIPFile();
+#endif
 }
 
 // Release of Mayaqua library
@@ -636,17 +867,29 @@ void FreeMayaqua()
 		return;
 	}
 
+#ifdef UNIX_IOS
+	// iOS SPECIFIC: Skip FreePrivateIPFile() - wasn't loaded
+#else
 	// Release of Private IP File
 	FreePrivateIPFile();
+#endif
 
+#ifdef UNIX_IOS
+	// iOS SPECIFIC: Skip FreeProbe() - wasn't initialized
+#else
 	// Release of Probe
 	FreeProbe();
+#endif
 
 	// Delete the table
 	FreeTable();
 
+#ifdef UNIX_IOS
+	// iOS SPECIFIC: Skip FreeSecure() - wasn't initialized
+#else
 	// Release of security token module
 	FreeSecure();
+#endif
 
 	// Release of the operating system specific module
 #ifdef	OS_WIN32

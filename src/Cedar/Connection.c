@@ -101,8 +101,19 @@
 
 // Connection.c
 // Connection Manager
+//
+// iOS WRAPPER VERSION - Performance Optimized
+// This file is copied from SoftEtherVPN upstream and modified for iOS performance
 
 #include "CedarPch.h"
+
+#ifdef __APPLE__
+#include <os/log.h>
+#endif
+
+// iOS Performance Overrides - values now come from ios_performance_overrides.h
+// which is included via CedarPch.h. Do NOT override here!
+// REMOVED: 1ms polling was killing iOS extension (640 wakes/sec vs 150/sec limit)
 
 // Determine whether the socket is to use to send
 #define	IS_SEND_TCP_SOCK(ts)		\
@@ -2873,6 +2884,39 @@ TCPSOCK *NewTcpSock(SOCK *s)
 
 	// Unset the time-out value
 	SetTimeout(s, TIMEOUT_INFINITE);
+
+	// iOS TCP optimization for high-latency connections:
+	// BDP = 100 Mbps × 0.3s RTT = 3.75 MB theoretical in-flight data
+	// 
+	// MEMORY CONSTRAINT (50MB iOS limit, ~38MB used by app):
+	// - We can only afford ~12MB headroom for buffers
+	// - 4MB TCP buffer caused memory warnings (43.6MB total)
+	// - Reduced to 2MB: still helps throughput but stays under 42MB warning threshold
+	//
+	// TRADEOFF: 2MB buffer with 300ms RTT supports ~53 Mbps theoretical max
+	// This is acceptable given our ~3-10 Mbps observed download speeds
+	//
+	// DO NOT increase send buffer - it breaks upload.
+	
+	int requested_recv = 2 * 1024 * 1024;  // 2MB - balance between throughput and memory
+	if (setsockopt(s->socket, SOL_SOCKET, SO_RCVBUF, (char *)&requested_recv, sizeof(int)) == 0) {
+		// Verify what we actually got
+		int actual_recv = 0;
+		socklen_t recv_len = sizeof(actual_recv);
+		getsockopt(s->socket, SOL_SOCKET, SO_RCVBUF, (char *)&actual_recv, &recv_len);
+		os_log(OS_LOG_DEFAULT, "[TCP_BUFFER] ✓ SO_RCVBUF: requested 2MB, kernel set %d bytes (%.2f MB)", 
+		       actual_recv, actual_recv / (1024.0 * 1024.0));
+	} else {
+		os_log_error(OS_LOG_DEFAULT, "[TCP_BUFFER] ✗ Failed to set SO_RCVBUF to 2MB");
+	}
+	
+	// Disable Nagle's algorithm for lower latency
+	int nodelay = 1;
+	if (setsockopt(s->socket, IPPROTO_TCP, TCP_NODELAY, (char *)&nodelay, sizeof(int)) == 0) {
+		os_log(OS_LOG_DEFAULT, "[TCP_BUFFER] ✓ TCP_NODELAY enabled (Nagle disabled for low latency)");
+	} else {
+		os_log_error(OS_LOG_DEFAULT, "[TCP_BUFFER] ✗ Failed to set TCP_NODELAY");
+	}
 
 	return ts;
 }

@@ -14735,12 +14735,20 @@ UINT Recv(SOCK *sock, void *data, UINT size, bool secure)
 	if (ret > 0)
 	{
 		// Successful reception
+#if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__))
+		// iOS optimization: ARM64 has naturally atomic aligned 64-bit writes
+		// These are just statistics counters, no correctness issue if slightly off
+		// Removing lock significantly improves throughput on hot path
+		sock->RecvSize += (UINT64)ret;
+		sock->RecvNum++;
+#else
 		Lock(sock->lock);
 		{
 			sock->RecvSize += (UINT64)ret;
 			sock->SendNum++;
 		}
 		Unlock(sock->lock);
+#endif
 		return (UINT)ret;
 	}
 
@@ -14811,12 +14819,19 @@ UINT Send(SOCK *sock, void *data, UINT size, bool secure)
 	if (ret > 0)
 	{
 		// Successful transmission
+#if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__))
+		// iOS optimization: ARM64 has naturally atomic aligned 64-bit writes
+		// These are just statistics counters, no correctness issue if slightly off
+		sock->SendSize += (UINT64)ret;
+		sock->SendNum++;
+#else
 		Lock(sock->lock);
 		{
 			sock->SendSize += (UINT64)ret;
 			sock->SendNum++;
 		}
 		Unlock(sock->lock);
+#endif
 		sock->WriteBlocked = false;
 		return (UINT)ret;
 	}
@@ -15993,6 +16008,22 @@ SOCKET ConnectTimeoutIPv4(IP *ip, UINT port, UINT timeout, bool *cancel_flag)
 	s = socket(AF_INET, SOCK_STREAM, 0);
 	if (s != INVALID_SOCKET)
 	{
+#if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__))
+		// iOS: Set TCP buffer sizes for high-latency connections
+		// 
+		// MEMORY CONSTRAINT: iOS Network Extension limit is 50MB
+		// With ~38MB used by app, we can only afford ~10MB for buffers
+		// 
+		// v7 TUNING:
+		//   - 2MB recv buffer: prevents memory warnings while supporting decent throughput
+		//   - 1MB send buffer: restored from 512KB - was hurting upload (dropped from 50Mbps to 3Mbps!)
+		//   - Total TCP buffers: ~3MB, leaves ~9MB headroom under 50MB limit
+		//
+		int rcvbuf = 2 * 1024 * 1024;  // 2MB receive buffer
+		int sndbuf = 1 * 1024 * 1024;  // 1MB send buffer (restored for upload speed)
+		setsockopt(s, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+		setsockopt(s, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+#endif
 		// Connection
 		if (connect_timeout(s, (struct sockaddr *)&sockaddr4, sizeof(struct sockaddr_in), timeout, cancel_flag) != 0)
 		{
@@ -16722,6 +16753,13 @@ SOCK *ConnectEx4(char *hostname, UINT port, UINT timeout, bool *cancel_flag, cha
 		s = socket(AF_INET6, SOCK_STREAM, 0);
 		if (s != INVALID_SOCKET)
 		{
+#if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__))
+			// iOS: Set LARGE TCP buffer sizes for high-latency WiFi connections
+			int rcvbuf = 4 * 1024 * 1024;  // 4MB receive buffer
+			int sndbuf = 2 * 1024 * 1024;  // 2MB send buffer
+			setsockopt(s, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+			setsockopt(s, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+#endif
 			// Connection
 			if (connect_timeout(s, (struct sockaddr *)&sockaddr6, sizeof(struct sockaddr_in6), timeout, cancel_flag) != 0)
 			{

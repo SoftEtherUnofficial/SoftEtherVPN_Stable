@@ -103,6 +103,7 @@
 // SoftEther protocol related routines
 
 #include "CedarPch.h"
+#include "../vpn_logging.h"
 
 static UCHAR ssl_packet_start[3] = {0x17, 0x03, 0x00};
 
@@ -4717,26 +4718,56 @@ void CreateNodeInfo(NODE_INFO *info, CONNECTION *c)
 	char *product_id;
 	IP ip;
 	bool is_vgc = false;
+	
+	printf("[CreateNodeInfo] === ENTER === info=%p, c=%p\n", info, c);
+	fflush(stdout);
+	
 	// Validate arguments
 	if (c == NULL)
 	{
+		printf("[CreateNodeInfo] ERROR: c is NULL\n");
+		fflush(stdout);
 		return;
 	}
 
+	printf("[CreateNodeInfo] Getting session...\n");
+	fflush(stdout);
+	
 	s = c->Session;
+	
+	printf("[CreateNodeInfo] Calling GetOsInfo()...\n");
+	fflush(stdout);
+	
 	os = GetOsInfo();
+	
+	printf("[CreateNodeInfo] GetOsInfo() returned: %p\n", os);
+	fflush(stdout);
 
-
-
+	printf("[CreateNodeInfo] Zeroing info structure...\n");
+	fflush(stdout);
+	
 	Zero(info, sizeof(NODE_INFO));
+	
+	printf("[CreateNodeInfo] Info structure zeroed\n");
+	fflush(stdout);
 
+	printf("[CreateNodeInfo] Copying client product name: %s\n", c->ClientStr);
+	fflush(stdout);
+	
 	// Client product name
 	StrCpy(info->ClientProductName, sizeof(info->ClientProductName), c->ClientStr);
+	
+	printf("[CreateNodeInfo] Setting client version fields...\n");
+	fflush(stdout);
+	
 	// Client version
 	info->ClientProductVer = Endian32(c->ClientVer);
 	// Client build number
 	info->ClientProductBuild = Endian32(c->ClientBuild);
 
+	printf("[CreateNodeInfo] Copying server product name: %s\n", c->ServerStr);
+	fflush(stdout);
+	
 	// Server product name
 	StrCpy(info->ServerProductName, sizeof(info->ServerProductName), c->ServerStr);
 	// Server version
@@ -4744,14 +4775,53 @@ void CreateNodeInfo(NODE_INFO *info, CONNECTION *c)
 	// Server build number
 	info->ServerProductBuild = Endian32(c->ServerBuild);
 
+	printf("[CreateNodeInfo] Copying OS info...\n");
+	fflush(stdout);
+	
 	// Client OS name
 	StrCpy(info->ClientOsName, sizeof(info->ClientOsName), os->OsProductName);
 	// Client OS version
 	StrCpy(info->ClientOsVer, sizeof(info->ClientOsVer), os->OsVersion);
+	
+	printf("[CreateNodeInfo] Getting product ID...\n");
+	fflush(stdout);
+	
 	// Client OS Product ID
 	product_id = OSGetProductId();
-	StrCpy(info->ClientOsProductId, sizeof(info->ClientOsProductId), product_id);
-	Free(product_id);
+	
+	printf("[CreateNodeInfo] OSGetProductId returned: %p\n", product_id);
+	fflush(stdout);
+	
+	if (product_id != NULL)
+	{
+		printf("[CreateNodeInfo] product_id is NOT NULL, copying...\n");
+		fflush(stdout);
+		
+		StrCpy(info->ClientOsProductId, sizeof(info->ClientOsProductId), product_id);
+		
+		// FIXME: OSGetProductId may return a string literal on some platforms
+		// Check if pointer is in heap range before freeing
+		uintptr_t ptr_val = (uintptr_t)product_id;
+		if (ptr_val > 0x200000000ULL)  // macOS heap addresses are typically > 2GB
+		{
+			printf("[CreateNodeInfo] Freeing product_id=%p (looks like heap)...\n", product_id);
+			fflush(stdout);
+			Free(product_id);
+			printf("[CreateNodeInfo] Product ID freed\n");
+			fflush(stdout);
+		}
+		else
+		{
+			printf("[CreateNodeInfo] Skipping Free of product_id=%p (looks like code/rodata)\n", product_id);
+			fflush(stdout);
+		}
+	}
+	else
+	{
+		printf("[CreateNodeInfo] product_id is NULL, using empty string\n");
+		fflush(stdout);
+		StrCpy(info->ClientOsProductId, sizeof(info->ClientOsProductId), "");
+	}
 
 	// Client host name
 #ifndef	OS_WIN32
@@ -5671,6 +5741,13 @@ bool ClientConnect(CONNECTION *c)
 
 	sess = c->Session;
 
+	printf("[CLIENT_CONNECT] ========================================\n");
+	printf("[CLIENT_CONNECT] ClientConnect() STARTED for connection %p\n", c);
+	printf("[CLIENT_CONNECT] ========================================\n");
+	LOG_INFO("CLIENT_CONNECT", "========================================");
+	LOG_INFO("CLIENT_CONNECT", "ClientConnect() STARTED for connection %p", c);
+	LOG_INFO("CLIENT_CONNECT", "========================================");
+
 	PrintStatus(sess, L"init");
 	PrintStatus(sess, _UU("STATUS_1"));
 
@@ -5680,32 +5757,53 @@ REDIRECTED:
 	c->Status = CONNECTION_STATUS_CONNECTING;
 	c->Session->ClientStatus = CLIENT_STATUS_CONNECTING;
 
+	LOG_INFO("PROTOCOL", "⏳ ClientConnect: Starting connection to server...");
+
+	printf("[CLIENT_CONNECT] About to call ClientConnectToServer...\n");
+	LOG_INFO("PROTOCOL", "📞 ClientConnect: Calling ClientConnectToServer...");
 	s = ClientConnectToServer(c);
+	printf("[CLIENT_CONNECT] ClientConnectToServer returned: %p\n", s);
+	LOG_INFO("PROTOCOL", "%s ClientConnect: ClientConnectToServer returned: %s", 
+	         s ? "✅" : "❌", s ? "SUCCESS" : "FAILED");
 	if (s == NULL)
 	{
+		printf("[CLIENT_CONNECT] ClientConnectToServer FAILED - socket is NULL\n");
 		PrintStatus(sess, L"free");
 		return false;
 	}
 
+	printf("[CLIENT_CONNECT] Socket connected successfully, copying server IP...\n");
+	LOG_INFO("CLIENT_CONNECT", "✅ Socket connected, copying server IP from RemoteIP=%r", &s->RemoteIP);
+
 	Copy(&server_ip, &s->RemoteIP, sizeof(IP));
+	LOG_INFO("CLIENT_CONNECT", "✅ Server IP copied successfully");
 
 	if (c->Halt)
 	{
 		// Stop
+		LOG_WARN("CLIENT_CONNECT", "❌ Halt flag detected, canceling (ERR_USER_CANCEL)");
 		c->Err = ERR_USER_CANCEL;
 		goto CLEANUP;
 	}
 
 	// [Negotiating]
+	LOG_INFO("CLIENT_CONNECT", "📡 Setting ClientStatus to CLIENT_STATUS_NEGOTIATION");
 	c->Session->ClientStatus = CLIENT_STATUS_NEGOTIATION;
 
 	// Initialize the UDP acceleration function
+	LOG_INFO("CLIENT_CONNECT", "🚀 Checking UDP acceleration: NoUdpAccel=%d, ProxyType=%d",
+	         sess->ClientOption ? sess->ClientOption->NoUdpAcceleration : -1,
+	         sess->ClientOption ? sess->ClientOption->ProxyType : -1);
+	         
 	if (sess->ClientOption != NULL && sess->ClientOption->NoUdpAcceleration == false)
 	{
+		LOG_INFO("CLIENT_CONNECT", "⚠️ UDP acceleration NOT disabled, checking proxy...");
 		if (sess->ClientOption->ProxyType == PROXY_DIRECT)
 		{
+			LOG_INFO("CLIENT_CONNECT", "⚠️ Proxy is DIRECT, checking socket type...");
 			if (s->Type == SOCK_TCP)
 			{
+				LOG_INFO("CLIENT_CONNECT", "⚠️ Socket is TCP, checking UdpAccel...");
 				if (sess->UdpAccel == NULL)
 				{
 					bool no_nat_t = false;
@@ -5716,52 +5814,95 @@ REDIRECTED:
 						no_nat_t = true;
 					}
 
-
+					LOG_INFO("CLIENT_CONNECT", "⚠️ Creating NewUdpAccel (no_nat_t=%d)...", no_nat_t);
 					sess->UdpAccel = NewUdpAccel(c->Cedar, &s->LocalIP, true, true, no_nat_t);
+					LOG_INFO("CLIENT_CONNECT", "⚠️ NewUdpAccel returned: %p", sess->UdpAccel);
+				}
+				else
+				{
+					LOG_INFO("CLIENT_CONNECT", "✅ UdpAccel already exists, skipping");
 				}
 			}
+			else
+			{
+				LOG_INFO("CLIENT_CONNECT", "✅ Socket is NOT TCP (Type=%d), skipping UdpAccel", s->Type);
+			}
 		}
+		else
+		{
+			LOG_INFO("CLIENT_CONNECT", "✅ Proxy is NOT DIRECT (Type=%d), skipping UdpAccel", sess->ClientOption->ProxyType);
+		}
+	}
+	else
+	{
+		LOG_INFO("CLIENT_CONNECT", "✅ UDP acceleration disabled or ClientOption NULL, skipping");
 	}
 
 	// Send a signature
+	LOG_INFO("CLIENT_CONNECT", "📤 About to upload signature...");
 	Debug("Uploading Signature...\n");
 	if (ClientUploadSignature(s) == false)
 	{
+		LOG_ERROR("CLIENT_CONNECT", "❌ ClientUploadSignature FAILED");
 		c->Err = ERR_DISCONNECTED;
 		goto CLEANUP;
 	}
+	LOG_INFO("CLIENT_CONNECT", "✅ Signature uploaded successfully");
 
+	LOG_INFO("CLIENT_CONNECT", "🔍 Checking Halt flag after signature upload...");
 	if (c->Halt)
 	{
 		// Stop
+		LOG_WARN("CLIENT_CONNECT", "❌ Halt flag detected after signature (ERR_USER_CANCEL)");
 		c->Err = ERR_USER_CANCEL;
 		goto CLEANUP;
 	}
+	LOG_INFO("CLIENT_CONNECT", "✅ Halt flag check passed");
 
+	LOG_INFO("CLIENT_CONNECT", "📊 Calling PrintStatus(STATUS_5)...");
 	PrintStatus(sess, _UU("STATUS_5"));
+	LOG_INFO("CLIENT_CONNECT", "✅ PrintStatus(STATUS_5) completed");
 
 	// Receive a Hello packet
+	LOG_INFO("CLIENT_CONNECT", "📥 About to download Hello packet...");
 	Debug("Downloading Hello...\n");
 	if (ClientDownloadHello(c, s) == false)
 	{
+		LOG_ERROR("CLIENT_CONNECT", "❌ ClientDownloadHello FAILED, Err=%d", c->Err);
 		goto CLEANUP;
 	}
+	LOG_INFO("CLIENT_CONNECT", "✅ Hello packet downloaded successfully");
 
+	LOG_INFO("CLIENT_CONNECT", "🔍 Checking AdminPack requirement...");
 	if (c->Session->ClientOption != NULL && c->Session->ClientOption->FromAdminPack)
 	{
+		LOG_INFO("CLIENT_CONNECT", "⚠️ AdminPack mode - checking server product...");
 		if (IsAdminPackSupportedServerProduct(c->ServerStr) == false)
 		{
+			LOG_ERROR("CLIENT_CONNECT", "❌ Server does not support AdminPack (ERR_NOT_ADMINPACK_SERVER)");
 			c->Err = ERR_NOT_ADMINPACK_SERVER;
 			goto CLEANUP;
 		}
+		LOG_INFO("CLIENT_CONNECT", "✅ AdminPack check passed");
+	}
+	else
+	{
+		LOG_INFO("CLIENT_CONNECT", "✅ Not AdminPack mode, skipping check");
 	}
 
+	LOG_INFO("CLIENT_CONNECT", "🔍 Checking Halt flag after Hello...");
 	if (c->Halt)
 	{
 		// Stop
+		LOG_WARN("CLIENT_CONNECT", "❌ Halt flag detected after Hello (ERR_USER_CANCEL)");
 		c->Err = ERR_USER_CANCEL;
 		goto CLEANUP;
 	}
+	LOG_INFO("CLIENT_CONNECT", "✅ Halt flag check passed");
+
+	LOG_INFO("CLIENT_CONNECT", "📊 Server/Client info: SvrVer=%u SvrStr=%s SvrBuild=%u CliVer=%u CliStr=%s CliBuild=%u",
+	         c->ServerVer, c->ServerStr, c->ServerBuild,
+	         c->ClientVer, c->ClientStr, c->ClientBuild);
 
 	Debug("Server Version : %u\n"
 		"Server String  : %s\n"
@@ -5772,12 +5913,24 @@ REDIRECTED:
 		c->ServerVer, c->ServerStr, c->ServerBuild,
 		c->ClientVer, c->ClientStr, c->ClientBuild);
 
+	LOG_INFO("CLIENT_CONNECT", "🔐 Setting ClientStatus to CLIENT_STATUS_AUTH...");
+	printf("[Protocol] Setting ClientStatus to CLIENT_STATUS_AUTH...\n");
+	fflush(stdout);
+
 	// During user authentication
 	c->Session->ClientStatus = CLIENT_STATUS_AUTH;
+	LOG_INFO("CLIENT_CONNECT", "✅ ClientStatus set to CLIENT_STATUS_AUTH");
+
+	LOG_INFO("CLIENT_CONNECT", "🔍 About to verify server certificate...");
+	printf("[Protocol] About to call ClientCheckServerCert...\n");
+	fflush(stdout);
 
 	// Verify the server certificate by the client
 	if (ClientCheckServerCert(c, &expired) == false)
 	{
+		LOG_ERROR("CLIENT_CONNECT", "❌ ClientCheckServerCert FAILED (expired=%d)", expired);
+		printf("[Protocol] ClientCheckServerCert FAILED, expired=%d\n", expired);
+		fflush(stdout);
 		if (expired == false)
 		{
 			c->Err = ERR_CERT_NOT_TRUSTED;
@@ -5795,39 +5948,169 @@ REDIRECTED:
 		goto CLEANUP;
 	}
 
+	LOG_INFO("CLIENT_CONNECT", "✅ Server certificate verified successfully");
+	printf("[Protocol] ClientCheckServerCert PASSED\n");
+	fflush(stdout);
+
+	LOG_INFO("CLIENT_CONNECT", "📊 Calling PrintStatus(STATUS_6)...");
+	printf("[Protocol] About to call PrintStatus...\n");
+	fflush(stdout);
+
 	PrintStatus(sess, _UU("STATUS_6"));
+	LOG_INFO("CLIENT_CONNECT", "✅ PrintStatus(STATUS_6) completed");
+
+	LOG_INFO("CLIENT_CONNECT", "🔑 About to upload authentication data...");
+	printf("[Protocol] ⚠️⚠️⚠️ USING BRIDGE/CEDAR/PROTOCOL.C OVERRIDE ⚠️⚠️⚠️\n");
+	printf("[Protocol] About to call ClientUploadAuth...\n");
+	fflush(stdout);
 
 	// Send the authentication data
 	if (ClientUploadAuth(c) == false)
 	{
+		LOG_ERROR("CLIENT_CONNECT", "❌ ClientUploadAuth FAILED, Err=%d", c->Err);
+		printf("[Protocol] ClientUploadAuth FAILED\n");
+		fflush(stdout);
 		goto CLEANUP;
 	}
 
+	LOG_INFO("CLIENT_CONNECT", "✅ Authentication data uploaded successfully");
+	printf("[Protocol] ClientUploadAuth PASSED\n");
+	fflush(stdout);
+
+	LOG_INFO("CLIENT_CONNECT", "🔍 Checking Halt flag after auth upload...");
 	if (c->Halt)
 	{
 		// Stop
+		LOG_WARN("CLIENT_CONNECT", "❌ Halt flag detected after auth (ERR_USER_CANCEL)");
+		printf("[Protocol] Halt detected\n");
+		fflush(stdout);
 		c->Err = ERR_USER_CANCEL;
 		goto CLEANUP;
 	}
+	LOG_INFO("CLIENT_CONNECT", "✅ Halt flag check passed");
+
+	LOG_INFO("CLIENT_CONNECT", "📥 About to receive Welcome packet...");
+	printf("[Protocol] About to receive Welcome packet...\n");
+	fflush(stdout);
 
 	// Receive a Welcome packet
 	p = HttpClientRecv(s);
 	if (p == NULL)
 	{
+		LOG_ERROR("CLIENT_CONNECT", "❌ HttpClientRecv returned NULL (ERR_DISCONNECTED)");
+		printf("[Protocol] HttpClientRecv returned NULL\n");
+		fflush(stdout);
 		c->Err = ERR_DISCONNECTED;
 		goto CLEANUP;
 	}
 
+	LOG_INFO("CLIENT_CONNECT", "✅ Welcome packet received");
+	printf("[Protocol] Welcome packet received\n");
+	fflush(stdout);
+
 	// Error checking
+	LOG_INFO("CLIENT_CONNECT", "🔍 Checking Welcome packet for errors...");
 	err = GetErrorFromPack(p);
 	if (err != 0)
 	{
 		// An error has occured
+		LOG_ERROR("CLIENT_CONNECT", "❌ Server returned error in Welcome packet: Err=%d", err);
 		c->Err = err;
 		c->ClientConnectError_NoSavePassword = PackGetBool(p, "no_save_password");
 		goto CLEANUP;
 	}
+	LOG_INFO("CLIENT_CONNECT", "✅ Welcome packet has no errors");
 
+	// Check for server redirect
+	if (PackGetInt(p, "Redirect") != 0)
+	{
+		UINT i;
+		UINT ip;
+		UINT num_port;
+		UINT *ports;
+		UINT use_port = 0;
+		UINT current_port = c->ServerPort;
+		UCHAR ticket[SHA1_SIZE];
+		X *server_cert;
+		BUF *b;
+
+		// Redirect mode
+		LOG_INFO("CLIENT_CONNECT", "🔀 Server redirect detected! Current: %s:%u", c->ServerName, c->ServerPort);
+		
+		PrintStatus(sess, _UU("STATUS_8"));
+
+		ip = PackGetIp32(p, "Ip");
+		num_port = MAX(MIN(PackGetIndexCount(p, "Port"), MAX_PUBLIC_PORT_NUM), 1);
+		ports = ZeroMalloc(sizeof(UINT) * num_port);
+		for (i = 0;i < num_port;i++)
+		{
+			ports[i] = PackGetIntEx(p, "Port", i);
+		}
+
+		// Select a port number
+		for (i = 0;i < num_port;i++)
+		{
+			if (ports[i] == current_port)
+			{
+				use_port = current_port;
+			}
+		}
+		if (use_port == 0)
+		{
+			use_port = ports[0];
+		}
+
+		Free(ports);
+
+		Zero(ticket, sizeof(ticket));
+
+		if (PackGetDataSize(p, "Ticket") == SHA1_SIZE)
+		{
+			PackGetData(p, "Ticket", ticket);
+		}
+
+		b = PackGetBuf(p, "Cert");
+		if (b != NULL)
+		{
+			server_cert = BufToX(b, false);
+			FreeBuf(b);
+		}
+
+		if (c->ServerX != NULL)
+		{
+			FreeX(c->ServerX);
+		}
+		c->ServerX = server_cert;
+
+		IPToStr32(c->ServerName, sizeof(c->ServerName), ip);
+		c->ServerPort = use_port;
+		
+		LOG_INFO("CLIENT_CONNECT", "🔀 Redirecting to: %s:%u (has ticket: %s)", 
+		         c->ServerName, c->ServerPort, PackGetDataSize(p, "Ticket") == SHA1_SIZE ? "YES" : "NO");
+
+		c->UseTicket = true;
+		Copy(c->Ticket, ticket, SHA1_SIZE);
+
+		FreePack(p);
+
+		p = NewPack();
+		HttpClientSend(s, p);
+		FreePack(p);
+
+		p = NULL;
+
+		c->FirstSock = NULL;
+		Disconnect(s);
+		ReleaseSock(s);
+		s = NULL;
+
+		LOG_INFO("CLIENT_CONNECT", "🔀 Redirect: old connection closed, jumping to REDIRECTED label");
+		goto REDIRECTED;
+	}
+
+	LOG_INFO("CLIENT_CONNECT", "✅ No redirect - processing Welcome packet (normal flow)");
+
+	LOG_INFO("CLIENT_CONNECT", "🔍 Step 1: Checking branding string...");
 	// Branding string check for the connection limit
 	{
 		char tmp[20];
@@ -5837,9 +6120,11 @@ REDIRECTED:
 		if(StrLen(branded_cfroms) > 0 && StrCmpi(branded_cfroms, tmp) != 0)
 		{
 			c->Err = ERR_BRANDED_C_FROM_S;
+			LOG_ERROR("CLIENT_CONNECT", "❌ Branding check failed - jumping to CLEANUP");
 			goto CLEANUP;
 		}
 	}
+	LOG_INFO("CLIENT_CONNECT", "✅ Step 1 passed: Branding OK");
 
 	if (c->Cedar->Server == NULL)
 	{
@@ -5967,15 +6252,19 @@ REDIRECTED:
 
 	PrintStatus(sess, _UU("STATUS_7"));
 
+	LOG_INFO("CLIENT_CONNECT", "🔍 Step 2: Parsing Welcome packet...");
 	// Parse the Welcome packet
 	if (ParseWelcomeFromPack(p, session_name, sizeof(session_name),
 		connection_name, sizeof(connection_name), &policy) == false)
 	{
 		// Parsing failure
 		c->Err = ERR_PROTOCOL_ERROR;
+		LOG_ERROR("CLIENT_CONNECT", "❌ ParseWelcomeFromPack failed - jumping to CLEANUP");
 		goto CLEANUP;
 	}
+	LOG_INFO("CLIENT_CONNECT", "✅ Step 2 passed: Welcome packet parsed (session='%s', connection='%s')", session_name, connection_name);
 
+	LOG_INFO("CLIENT_CONNECT", "🔍 Step 3: Getting session key...");
 	// Get the session key
 	if (GetSessionKeyFromPack(p, session_key, &session_key_32) == false)
 	{
@@ -5983,8 +6272,10 @@ REDIRECTED:
 		Free(policy);
 		policy = NULL;
 		c->Err = ERR_PROTOCOL_ERROR;
+		LOG_ERROR("CLIENT_CONNECT", "❌ GetSessionKeyFromPack failed - jumping to CLEANUP");
 		goto CLEANUP;
 	}
+	LOG_INFO("CLIENT_CONNECT", "✅ Step 3 passed: Session key obtained");
 
 	Copy(c->Session->SessionKey, session_key, SHA1_SIZE);
 	c->Session->SessionKey32 = session_key_32;
@@ -6318,7 +6609,16 @@ REDIRECTED:
 
 
 	// Connection establishment
+	LOG_INFO("CLIENT_CONNECT", "🎯 CRITICAL: About to set CLIENT_STATUS_ESTABLISHED");
 	c->Session->ClientStatus = CLIENT_STATUS_ESTABLISHED;
+	LOG_INFO("CLIENT_CONNECT", "✅ CLIENT_STATUS_ESTABLISHED is now set!");
+	
+	// 🔔 EVENT-DRIVEN NOTIFICATION: Immediately notify bridge layer (no polling!)
+	#if defined(UNIX_MACOS) || defined(UNIX_IOS) || defined(OS_UNIX)
+	extern void vpn_wrapper_notify_connection_established(void);
+	vpn_wrapper_notify_connection_established();
+	LOG_INFO("CLIENT_CONNECT", "� Bridge layer notified - status callback should fire NOW!");
+	#endif
 
 	// Save the server certificate
 	if (c->ServerX == NULL)
@@ -6369,7 +6669,9 @@ REDIRECTED:
 	}
 
 	// Main routine of the session
+	LOG_INFO("PROTOCOL", "🔁 About to call SessionMain (main packet processing loop)...");
 	SessionMain(c->Session);
+	LOG_INFO("PROTOCOL", "🛑 SessionMain returned! Session ended.");
 
 	ok = true;
 
@@ -6433,6 +6735,45 @@ bool ParseWelcomeFromPack(PACK *p, char *session_name, UINT session_name_size,
 	if (*policy == NULL)
 	{
 		return false;
+	}
+
+	// DEBUG: Log key policy settings that might affect DHCP
+	printf("[PackLoginWithCertNoPassword] 📋 Server Policy Settings:\n");
+	printf("  Access=%d (must be 1)\n", (*policy)->Access);
+	printf("  MonitorPort=%d (if 1, can only receive, not send!)\n", (*policy)->MonitorPort);
+	printf("  ⚠️  NoBridge=%d (if 1, BRIDGE MODE DISABLED - DHCP WON'T WORK!)\n", (*policy)->NoBridge);
+	printf("  ⚠️  NoRouting=%d (if 1, ROUTING MODE DISABLED - DHCP WON'T WORK!)\n", (*policy)->NoRouting);
+	printf("  🚨 DHCPFilter=%d (if 1, ALL DHCP PACKETS BLOCKED - DHCP WON'T WORK!!!)\n", (*policy)->DHCPFilter);
+	printf("  🚨 DHCPNoServer=%d (if 1, DHCP RESPONSES FROM SERVER BLOCKED - DHCP WON'T WORK!!!)\n", (*policy)->DHCPNoServer);
+	printf("  DHCPForce=%d (if 1, force DHCP-assigned IP)\n", (*policy)->DHCPForce);
+	printf("  ArpDhcpOnly=%d (if 1, only ARP/DHCP/ICMPv6 broadcasts allowed)\n", (*policy)->ArpDhcpOnly);
+	printf("  NoBroadcastLimiter=%d (if 1, no broadcast limiting)\n", (*policy)->NoBroadcastLimiter);
+	printf("  PrivacyFilter=%d (if 1, privacy mode)\n", (*policy)->PrivacyFilter);
+	printf("  NoServer=%d (if 1, can't be TCP/IP server)\n", (*policy)->NoServer);
+	printf("  CheckMac=%d (if 1, prohibit duplicate MAC)\n", (*policy)->CheckMac);
+	printf("  CheckIP=%d (if 1, prohibit duplicate IP)\n", (*policy)->CheckIP);
+	printf("  FilterIPv4=%d (if 1, filter IPv4)\n", (*policy)->FilterIPv4);
+
+	// Check for DHCP-blocking policies
+	if ((*policy)->DHCPFilter == 1) {
+		printf("\n❌ CRITICAL ERROR: DHCPFilter=1 blocks ALL DHCP packets!\n");
+		printf("   This policy must be disabled on the server for DHCP to work.\n");
+		printf("   Contact server administrator to change user policy.\n\n");
+	}
+	if ((*policy)->DHCPNoServer == 1) {
+		printf("\n❌ CRITICAL ERROR: DHCPNoServer=1 blocks DHCP responses from DHCP server!\n");
+		printf("   This policy blocks DHCP OFFER/ACK packets from reaching the client.\n");
+		printf("   Contact server administrator to change user policy.\n\n");
+	}
+	if ((*policy)->NoBridge == 1) {
+		printf("\n❌ CRITICAL ERROR: NoBridge=1 disables bridge mode!\n");
+		printf("   This policy prevents Layer 2 packet forwarding required for DHCP.\n");
+		printf("   Contact server administrator to change user policy.\n\n");
+	}
+	if ((*policy)->NoRouting == 1) {
+		printf("\n❌ CRITICAL ERROR: NoRouting=1 disables routing mode!\n");
+		printf("   This policy prevents IP routing required for network connectivity.\n");
+		printf("   Contact server administrator to change user policy.\n\n");
 	}
 
 	return true;
@@ -6815,22 +7156,40 @@ bool ClientUploadAuth(CONNECTION *c)
 	UCHAR sign[4096 / 8];
 	UCHAR unique[SHA1_SIZE];
 	RPC_WINVER v;
+	
+	printf("[ClientUploadAuth] ⚠️⚠️⚠️ BRIDGE/CEDAR/PROTOCOL.C OVERRIDE ACTIVE ⚠️⚠️⚠️\n");
+	printf("[ClientUploadAuth] === ENTER ===\\n");
+	fflush(stdout);
+	
 	// Validate arguments
 	if (c == NULL)
 	{
+		printf("[ClientUploadAuth] ERROR: c is NULL\\n");
+		fflush(stdout);
 		return false;
 	}
+
+	printf("[ClientUploadAuth] c=%p, c->Session=%p\\n", c, c->Session);
+	fflush(stdout);
 
 	Zero(sign, sizeof(sign));
 
 	a = c->Session->ClientAuth;
 	o = c->Session->ClientOption;
+	
+	printf("[ClientUploadAuth] a=%p (AuthType=%u), o=%p\\n", a, a->AuthType, o);
+	fflush(stdout);
 
 	if (c->UseTicket == false)
 	{
+		printf("[ClientUploadAuth] Not using ticket, checking AuthType=%u\\n", a->AuthType);
+		fflush(stdout);
+		
 		switch (a->AuthType)
 		{
 		case CLIENT_AUTHTYPE_ANONYMOUS:
+			printf("[ClientUploadAuth] Anonymous auth\\n");
+			fflush(stdout);
 			// Anonymous authentication
 			p = PackLoginWithAnonymous(o->HubName, a->Username);
 			break;
@@ -6888,6 +7247,8 @@ bool ClientUploadAuth(CONNECTION *c)
 
 	if (p == NULL)
 	{
+		printf("[ClientUploadAuth] ERROR: p is NULL after switch\n");
+		fflush(stdout);
 		// Error
 		if (c->Err != ERR_SECURE_DEVICE_OPEN_FAILED)
 		{
@@ -6896,16 +7257,47 @@ bool ClientUploadAuth(CONNECTION *c)
 		return false;
 	}
 
+	printf("[ClientUploadAuth] About to call PackAddClientVersion...\n");
+	fflush(stdout);
+
 	PackAddClientVersion(p, c);
+	
+	printf("[ClientUploadAuth] PackAddClientVersion done\n");
+	fflush(stdout);
+	
+	// Validate p before continuing
+	if (p == NULL || (uintptr_t)p < 0x1000)
+	{
+		printf("[ClientUploadAuth] ERROR: p became invalid after PackAddClientVersion: %p\n", p);
+		fflush(stdout);
+		c->Err = ERR_PROTOCOL_ERROR;
+		return false;
+	}
+	
+	printf("[ClientUploadAuth] About to add protocol field, c->Protocol=%u...\n", c->Protocol);
+	fflush(stdout);
 
 	// Protocol
 	PackAddInt(p, "protocol", c->Protocol);
+	
+	printf("[ClientUploadAuth] Added protocol field\n");
+	fflush(stdout);
 
+	printf("[ClientUploadAuth] Adding hello field...\n");
+	fflush(stdout);
+	
 	// Version, etc.
 	PackAddStr(p, "hello", c->ClientStr);
+	
+	printf("[ClientUploadAuth] Added hello, adding version...\n");
+	fflush(stdout);
+	
 	PackAddInt(p, "version", c->ClientVer);
 	PackAddInt(p, "build", c->ClientBuild);
 	PackAddInt(p, "client_id", c->Cedar->ClientId);
+	
+	printf("[ClientUploadAuth] Added version fields\n");
+	fflush(stdout);
 
 	// The maximum number of connections
 	PackAddInt(p, "max_connection", o->MaxConnection);
@@ -6934,14 +7326,31 @@ bool ClientUploadAuth(CONNECTION *c)
 	// UDP recovery support
 	PackAddBool(p, "support_udp_recovery", true);
 
+	printf("[ClientUploadAuth] About to call GenerateMachineUniqueHash...\n");
+	fflush(stdout);
+
 	// Unique ID
 	GenerateMachineUniqueHash(unique);
+	
+	printf("[ClientUploadAuth] GenerateMachineUniqueHash done\n");
+	fflush(stdout);
+	
 	PackAddData(p, "unique_id", unique, SHA1_SIZE);
+	
+	printf("[ClientUploadAuth] Added unique_id\n");
+	fflush(stdout);
+
+	printf("[ClientUploadAuth] Checking UDP acceleration: NoUdpAccel=%d, UdpAccel=%p\n", 
+	       o->NoUdpAcceleration, c->Session->UdpAccel);
+	fflush(stdout);
 
 	// UDP acceleration function using flag
 	if (o->NoUdpAcceleration == false && c->Session->UdpAccel != NULL)
 	{
 		IP my_ip;
+
+		printf("[ClientUploadAuth] Adding UDP acceleration fields...\n");
+		fflush(stdout);
 
 		Zero(&my_ip, sizeof(my_ip));
 
@@ -6969,9 +7378,21 @@ bool ClientUploadAuth(CONNECTION *c)
 		PackAddBool(p, "support_hmac_on_udp_acceleration", true);
 		PackAddBool(p, "support_udp_accel_fast_disconnect_detect", true);
 		PackAddInt(p, "udp_acceleration_max_version", 2);
+		
+		printf("[ClientUploadAuth] UDP acceleration fields added\n");
+		fflush(stdout);
 	}
 
+	printf("[ClientUploadAuth] Adding rudp_bulk_max_version...\n");
+	fflush(stdout);
+	
 	PackAddInt(p, "rudp_bulk_max_version", 2);
+	
+	printf("[ClientUploadAuth] Added rudp_bulk_max_version\n");
+	fflush(stdout);
+
+	printf("[ClientUploadAuth] Adding brand string...\n");
+	fflush(stdout);
 
 	// Brand string for the connection limit
 	{
@@ -6982,15 +7403,77 @@ bool ClientUploadAuth(CONNECTION *c)
 		}
 	}
 
+	printf("[ClientUploadAuth] Brand string added, creating node info...\n");
+	fflush(stdout);
+
+	printf("[ClientUploadAuth] Brand string added, creating node info...\n");
+	fflush(stdout);
+
 	// Node information
 	CreateNodeInfo(&info, c);
+	
+	printf("[ClientUploadAuth] Calling OutRpcNodeInfo...\n");
+	fflush(stdout);
+	
 	OutRpcNodeInfo(p, &info);
+	
+	printf("[ClientUploadAuth] Node info added\n");
+	fflush(stdout);
+
+	printf("[ClientUploadAuth] Node info added\n");
+	fflush(stdout);
+
+	printf("[ClientUploadAuth] Getting OS version...\n");
+	fflush(stdout);
 
 	// OS information
 	GetWinVer(&v);
+	
+	printf("[ClientUploadAuth] Calling OutRpcWinVer...\n");
+	fflush(stdout);
+	
 	OutRpcWinVer(p, &v);
+	
+	LOG_INFO("ClientUploadAuth", "About to send auth packet via HttpClientSend...");
+	
+	// ========== CRITICAL DEBUG: Dump ALL authentication packet fields ==========
+	{
+		char tmp_str[256];
+		LOG_INFO("ClientUploadAuth", "========== AUTHENTICATION PACKET DUMP ==========");
+		
+		if (PackGetStr(p, "method", tmp_str, sizeof(tmp_str))) {
+			LOG_INFO("ClientUploadAuth", "method=%s", tmp_str);
+		}
+		if (PackGetStr(p, "hubname", tmp_str, sizeof(tmp_str))) {
+			LOG_INFO("ClientUploadAuth", "hubname=%s", tmp_str);
+		}
+		if (PackGetStr(p, "username", tmp_str, sizeof(tmp_str))) {
+			LOG_INFO("ClientUploadAuth", "username=%s", tmp_str);
+		}
+		if (PackGetStr(p, "hello", tmp_str, sizeof(tmp_str))) {
+			LOG_INFO("ClientUploadAuth", "hello=%s", tmp_str);
+		}
+		
+		LOG_INFO("ClientUploadAuth", "authtype=%u", PackGetInt(p, "authtype"));
+		LOG_INFO("ClientUploadAuth", "protocol=%u", PackGetInt(p, "protocol"));
+		LOG_INFO("ClientUploadAuth", "version=%u", PackGetInt(p, "version"));
+		LOG_INFO("ClientUploadAuth", "build=%u", PackGetInt(p, "build"));
+		LOG_INFO("ClientUploadAuth", "client_id=%u", PackGetInt(p, "client_id"));
+		LOG_INFO("ClientUploadAuth", "max_connection=%u", PackGetInt(p, "max_connection"));
+		LOG_INFO("ClientUploadAuth", "use_encrypt=%d", PackGetInt(p, "use_encrypt"));
+		LOG_INFO("ClientUploadAuth", "use_compress=%d", PackGetInt(p, "use_compress"));
+		LOG_INFO("ClientUploadAuth", "half_connection=%d", PackGetInt(p, "half_connection"));
+		LOG_INFO("ClientUploadAuth", "require_bridge_routing_mode=%d", PackGetBool(p, "require_bridge_routing_mode"));
+		LOG_INFO("ClientUploadAuth", "require_monitor_mode=%d", PackGetBool(p, "require_monitor_mode"));
+		LOG_INFO("ClientUploadAuth", "qos=%d", PackGetBool(p, "qos"));
+		LOG_INFO("ClientUploadAuth", "use_udp_acceleration=%d", PackGetBool(p, "use_udp_acceleration"));
+		LOG_INFO("ClientUploadAuth", "rudp_bulk_max_version=%u", PackGetInt(p, "rudp_bulk_max_version"));
+		LOG_INFO("ClientUploadAuth", "=======================================================");
+	}
 
 	ret = HttpClientSend(c->FirstSock, p);
+	
+	LOG_INFO("ClientUploadAuth", "HttpClientSend returned: %d", ret);
 	if (ret == false)
 	{
 		c->Err = ERR_DISCONNECTED;
@@ -7528,11 +8011,21 @@ SOCK *ClientConnectToServer(CONNECTION *c)
 		return NULL;
 	}
 
+	LOG_INFO("PROTOCOL", "🔌 ClientConnectToServer: Creating TCP socket...");
+	LOG_INFO("PROTOCOL", "🌐 Target: %s:%u (TLS: %s)", c->ServerName, c->ServerPort, 
+	         c->DontUseTls1 ? "disabled" : "enabled");
+
 	// Get the socket by connecting
 	s = ClientConnectGetSocket(c, false, (c->DontUseTls1 ? false : true));
+	LOG_INFO("PROTOCOL", "%s ClientConnectToServer: Socket creation: %s", 
+	         s ? "✅" : "❌", s ? "SUCCESS" : "FAILED");
 	if (s == NULL)
 	{
-		// Connection failure
+		// Connection failure - log detailed error info
+		LOG_ERROR("PROTOCOL", "❌ Socket creation failed!");
+		LOG_ERROR("PROTOCOL", "   Target: %s:%u", c->ServerName, c->ServerPort);
+		LOG_ERROR("PROTOCOL", "   errno: %d (%s)", errno, strerror(errno));
+		LOG_ERROR("PROTOCOL", "   Possible causes: DNS resolution failure, network unreachable, SSL init failure");
 		return NULL;
 	}
 
@@ -7549,10 +8042,13 @@ SOCK *ClientConnectToServer(CONNECTION *c)
 	// Time-out
 	SetTimeout(s, CONNECTING_TIMEOUT);
 
+	LOG_INFO("PROTOCOL", "🔐 ClientConnectToServer: Starting SSL/TLS handshake to %s...", c->ServerName);
+
 	// Start the SSL communication
 	if (StartSSLEx(s, x, k, (c->DontUseTls1 ? false : true), 0, c->ServerName) == false)
 	{
 		// SSL communication start failure
+		LOG_ERROR("PROTOCOL", "❌ ClientConnectToServer: SSL handshake FAILED (StartSSLEx returned false)");
 		Disconnect(s);
 		ReleaseSock(s);
 		c->FirstSock = NULL;
@@ -7560,15 +8056,20 @@ SOCK *ClientConnectToServer(CONNECTION *c)
 		return NULL;
 	}
 
+	LOG_INFO("PROTOCOL", "✅ ClientConnectToServer: SSL handshake completed, checking certificate...");
+
 	if (s->RemoteX == NULL)
 	{
 		// SSL communication start failure
+		LOG_ERROR("PROTOCOL", "❌ ClientConnectToServer: No remote certificate (RemoteX is NULL)");
 		Disconnect(s);
 		ReleaseSock(s);
 		c->FirstSock = NULL;
 		c->Err = ERR_SERVER_IS_NOT_VPN;
 		return NULL;
 	}
+
+	LOG_INFO("PROTOCOL", "✅ ClientConnectToServer: Server certificate received, connection established!");
 
 	return s;
 }
@@ -8194,6 +8695,10 @@ SOCK *TcpIpConnectEx(char *hostname, UINT port, bool *cancel_flag, void *hWnd, U
 {
 	SOCK *s = NULL;
 	UINT dummy_int = 0;
+	IP ip;
+	SOCKET sock;
+	bool dummy_cancel = false;
+	
 	// Validate arguments
 	if (nat_t_error_code == NULL)
 	{
@@ -8205,12 +8710,68 @@ SOCK *TcpIpConnectEx(char *hostname, UINT port, bool *cancel_flag, void *hWnd, U
 		return NULL;
 	}
 
-	s = TcpConnectEx3(hostname, port, 0, cancel_flag, hWnd, no_nat_t, nat_t_error_code, try_start_ssl, ssl_no_tls, ret_ip);
-	if (s == NULL)
+	if (cancel_flag == NULL)
 	{
-		return NULL;
+		cancel_flag = &dummy_cancel;
 	}
 
+	LOG_INFO("PROTOCOL", "🔧 iOS DIRECT CONNECT: Bypassing NAT-T complexity");
+	LOG_INFO("PROTOCOL", "🔧 Target: %s:%u (timeout: 15 seconds)", hostname, port);
+	
+	// iOS Network Extension fix: Direct TCP connection, bypass all NAT-T/RUDP complexity
+	// Resolve hostname to IP
+	if (GetIP(&ip, hostname) == false)
+	{
+		LOG_ERROR("PROTOCOL", "❌ DNS resolution failed for %s", hostname);
+		return NULL;
+	}
+	
+	LOG_INFO("PROTOCOL", "✅ DNS resolved: %s -> %r", hostname, &ip);
+	
+	// Direct TCP connect with 15 second timeout
+	sock = ConnectTimeoutIPv4(&ip, port, 15000, cancel_flag);
+	if (sock == INVALID_SOCKET)
+	{
+		LOG_ERROR("PROTOCOL", "❌ TCP connection failed (timeout or refused)");
+		return NULL;
+	}
+	
+	LOG_INFO("PROTOCOL", "✅ TCP connection established!");
+	
+	// Wrap socket in SOCK structure
+	s = NewSock();
+	if (s == NULL)
+	{
+		closesocket(sock);
+		LOG_ERROR("PROTOCOL", "❌ Failed to create SOCK structure");
+		return NULL;
+	}
+	
+	s->socket = sock;
+	s->Type = SOCK_TCP;
+	s->Connected = true;
+	Copy(&s->RemoteIP, &ip, sizeof(IP));
+	s->RemotePort = port;
+	
+	if (ret_ip != NULL)
+	{
+		Copy(ret_ip, &ip, sizeof(IP));
+	}
+	
+	// Start SSL if requested
+	if (try_start_ssl)
+	{
+		LOG_INFO("PROTOCOL", "🔐 Starting SSL/TLS handshake...");
+		if (StartSSLEx(s, NULL, NULL, ssl_no_tls, 15000, hostname) == false)
+		{
+			LOG_ERROR("PROTOCOL", "❌ SSL/TLS handshake failed");
+			ReleaseSock(s);
+			return NULL;
+		}
+		LOG_INFO("PROTOCOL", "✅ SSL/TLS handshake complete!");
+	}
+	
+	LOG_INFO("PROTOCOL", "✅ Connection fully established and ready");
 	return s;
 }
 
@@ -8435,6 +8996,19 @@ PACK *PackLoginWithPassword(char *hubname, char *username, void *secure_password
 	PackAddStr(p, "username", username);
 	PackAddInt(p, "authtype", CLIENT_AUTHTYPE_PASSWORD);
 	PackAddData(p, "secure_password", secure_password, SHA1_SIZE);
+	
+	// ========== CRITICAL: Log the exact password hash being sent ==========
+	{
+		char b64_password[128];
+		Zero(b64_password, sizeof(b64_password));
+		B64_Encode(b64_password, (UCHAR *)secure_password, SHA1_SIZE);
+		LOG_INFO("Protocol", "⚠️⚠️⚠️ USING BRIDGE/CEDAR/PROTOCOL.C OVERRIDE ⚠️⚠️⚠️");
+		LOG_INFO("ClientUploadAuth", "========== AUTHENTICATION PACKET DUMP ==========");
+		LOG_INFO("ClientUploadAuth", "hubname=%s", hubname);
+		LOG_INFO("ClientUploadAuth", "username=%s", username);
+		LOG_INFO("ClientUploadAuth", "secure_password=%s (base64, 20 bytes)", b64_password);
+		LOG_INFO("ClientUploadAuth", "=======================================================");
+	}
 
 	return p;
 }

@@ -103,6 +103,7 @@
 // Session Manager
 
 #include "CedarPch.h"
+#include "../vpn_logging.h"
 
 // Main routine of the session
 void SessionMain(SESSION *s)
@@ -137,6 +138,7 @@ void SessionMain(SESSION *s)
 	}
 
 	Debug("SessionMain: %s\n", s->Name);
+	LOG_INFO("SESSION", "==== SessionMain STARTED ==== Session: %s", s->Name);
 
 	Notify(s, CLIENT_NOTIFY_ACCOUNT_CHANGED);
 
@@ -167,9 +169,13 @@ void SessionMain(SESSION *s)
 #endif	// OS_WIN32
 
 	pa = s->PacketAdapter;
+	
+	LOG_INFO("SESSION", "📡 Calling pa->Init... pa=%p", pa);
+	
 	if (pa->Init(s) == false)
 	{
 		// Initialization Failed
+		LOG_ERROR("SESSION", "❌ pa->Init FAILED!");
 		if (s->VLanDeviceErrorCount >= 2)
 		{
 			s->ForceStopFlag = true;
@@ -181,6 +187,9 @@ void SessionMain(SESSION *s)
 		err = ERR_DEVICE_DRIVER_ERROR;
 		goto CLEANUP;
 	}
+	
+	LOG_INFO("SESSION", "✅ pa->Init SUCCESS!");
+	
 	pa_inited = true;
 
 	if (s->BridgeMode == false)
@@ -284,8 +293,15 @@ void SessionMain(SESSION *s)
 
 	now = Tick64();
 
+	static UINT64 loop_count = 0;
+	if (loop_count == 0) {
+		LOG_INFO("SESSION", "*** MAIN LOOP STARTING *** pa=%p, ServerMode=%d", pa, s->ServerMode);
+	}
+
 	while (true)
 	{
+		loop_count++;
+		
 		Zero(&t, sizeof(t));
 
 
@@ -427,11 +443,15 @@ void SessionMain(SESSION *s)
 
 				packet_put = true;
 				PROBE_DATA2("pa->PutPacket", b->Buf, b->Size);
+				
+				// PRODUCTION: PutPacket logging disabled to prevent memory overflow
+				
 				if (pa->PutPacket(s, b->Buf, b->Size) == false)
 				{
 					pa_fail = true;
 					err = ERR_DEVICE_DRIVER_ERROR;
 					Free(b->Buf);
+					LOG_ERROR("SESSION", "❌ pa->PutPacket(%u bytes) returned FALSE - setting pa_fail=true", b->Size);
 					Debug("  Error: pa->PutPacket(Packet) Failed.\n");
 				}
 				Free(b);
@@ -453,10 +473,35 @@ void SessionMain(SESSION *s)
 			UnlockQueue(c->ReceivedBlocks);
 		}
 
+		// iOS PERFORMANCE FIX: Release queue budget IMMEDIATELY after PutPacket processing
+		// 
+		// PROBLEM: Without this, budget release was delayed until the NEXT ConnectionReceive
+		// iteration. This caused unnecessary packet drops during high-throughput download:
+		//   1. ConnectionReceive fills ReceivedBlocks queue → budget consumed
+		//   2. PutPacket processes all blocks → queue empties
+		//   3. BUT budget still shows consumed (c->LastRecvBlocksNum not updated yet)
+		//   4. Next ConnectionReceive sees budget exhausted → drops new packets!
+		//   5. Only at END of ConnectionReceive is budget finally released
+		//
+		// SOLUTION: Update budget tracking immediately after queue is drained.
+		// This allows the next ConnectionReceive to receive at full speed.
+		{
+			UINT current_recv_block_num = c->ReceivedBlocks->num_item;
+			int diff = (int)current_recv_block_num - (int)c->LastRecvBlocksNum;
+			if (diff != 0)
+			{
+				CedarAddQueueBudget(c->Cedar, diff);
+				c->LastRecvBlocksNum = current_recv_block_num;
+			}
+		}
+
 		// Add the packet to be transmitted to SendBlocks by acquiring from PacketAdapter
 		{
 			UINT i, max_num = MAX_SEND_SOCKET_QUEUE_NUM;
+			
 			i = 0;
+			// PRODUCTION: GetNextPacket logging disabled to prevent memory overflow
+			
 			while (packet_size = pa->GetNextPacket(s, &packet))
 			{
 				BLOCK *b;
@@ -464,9 +509,12 @@ void SessionMain(SESSION *s)
 				{
 					err = ERR_DEVICE_DRIVER_ERROR;
 					pa_fail = true;
+					LOG_ERROR("SESSION", "❌ pa->GetNextPacket() returned INFINITE (adapter error) - setting pa_fail=true");
 					Debug("  Error: pa->GetNextPacket() Failed.\n");
 					break;
 				}
+				
+				// PRODUCTION: Packet size logging disabled to prevent memory overflow
 
 				update_hub_last_comm = true;
 
@@ -685,6 +733,8 @@ void SessionMain(SESSION *s)
 		// Time-out decision
 		if (pa_fail || s->SessionTimeOuted)
 		{
+			LOG_ERROR("SESSION", "🛑 Main loop EXIT: pa_fail=%d, SessionTimeOuted=%d, err=%u (loop #%llu)", 
+			          pa_fail, s->SessionTimeOuted, err, loop_count);
 			s->Halt = true;
 			s->RetryFlag = true;	// Retry flag
 			break;
@@ -847,6 +897,11 @@ bool IsPriorityHighestPacketForQoS(void *data, UINT size)
 // Update the traffic information of the user
 void IncrementUserTraffic(HUB *hub, char *username, SESSION *s)
 {
+#ifdef UNIX_IOS
+	// iOS client: Skip server-side user traffic accounting
+	// Client doesn't manage user databases or hub accounting
+	return;
+#else
 	TRAFFIC report_traffic;
 	// Validate arguments
 	if (hub == NULL || username == NULL || s == NULL)
@@ -908,6 +963,7 @@ void IncrementUserTraffic(HUB *hub, char *username, SESSION *s)
 		}
 	}
 	Unlock(s->TrafficLock);
+#endif // UNIX_IOS
 }
 
 // Cummulate the traffic information of the connection
@@ -985,7 +1041,9 @@ void ClientAdditionalConnectChance(SESSION *s)
 		}
 		// Consider whether there is a need to put an additional connection
 		// by examining the number of current connections and MaxConnection property
-		if (Count(s->Connection->CurrentNumConnection) < s->MaxConnection)
+		UINT current_conn = Count(s->Connection->CurrentNumConnection);
+		
+		if (current_conn < s->MaxConnection)
 		{
 			// Get the current time
 			UINT64 now = Tick64();
@@ -1007,6 +1065,7 @@ void ClientAdditionalConnectChance(SESSION *s)
 		}
 		else
 		{
+			// No additional connection needed (current >= max)
 			break;
 		}
 	}
@@ -1149,6 +1208,9 @@ bool SessionConnect(SESSION *s)
 	s->ClientStatus = CLIENT_STATUS_CONNECTING;
 
 	Debug("SessionConnect() Started.\n");
+	LOG_INFO("SESSION_CONNECT", "========================================");
+	LOG_INFO("SESSION_CONNECT", "SessionConnect() STARTED for session %p", s);
+	LOG_INFO("SESSION_CONNECT", "========================================");
 
 	// Initialize the session
 	Lock(s->lock);
@@ -1164,13 +1226,17 @@ bool SessionConnect(SESSION *s)
 
 	s->CancelConnect = false;
 
+	LOG_INFO("SESSION_CONNECT", "About to create NewClientConnection...");
 	// Create a Client Connection
 	c = NewClientConnection(s);
 	s->Connection = c;
+	LOG_INFO("SESSION_CONNECT", "NewClientConnection returned: %p", c);
 
+	LOG_INFO("SESSION_CONNECT", "About to call ClientConnect...");
 	// Connect the client to the server
 	ret = ClientConnect(c);
 	s->Err = c->Err;
+	LOG_INFO("SESSION_CONNECT", "ClientConnect returned: ret=%d, Err=%u", ret, s->Err);
 
 	s->CancelConnect = false;
 
@@ -1222,6 +1288,9 @@ bool SessionConnect(SESSION *s)
 		}
 	}
 	Unlock(s->lock);
+
+	LOG_INFO("SESSION_CONNECT", "SessionConnect COMPLETED: ret=%d, Err=%u", ret, s->Err);
+	LOG_INFO("SESSION_CONNECT", "========================================");
 
 	return ret;
 }
@@ -1452,11 +1521,20 @@ void ClientThread(THREAD *t, void *param)
 	bool is_vpngate_connection = false;
 	CEDAR *cedar;
 	bool num_active_sessions_incremented = false;
+	
+	// CRITICAL: First thing - log thread entry
+	LOG_INFO("CLIENTTHREAD", "========================================");
+	LOG_INFO("CLIENTTHREAD", "*** THREAD STARTED *** t=%p param=%p", t, param);
+	LOG_INFO("CLIENTTHREAD", "========================================");
+	
 	// Validate arguments
 	if (t == NULL || param == NULL)
 	{
+		LOG_ERROR("CLIENTTHREAD", "NULL argument - cannot proceed");
 		return;
 	}
+	
+	LOG_DEBUG("CLIENTTHREAD", "Arguments validated, proceeding with initialization");
 
 	Debug("ClientThread 0x%x Started.\n", t);
 
@@ -1471,7 +1549,9 @@ void ClientThread(THREAD *t, void *param)
 		num_active_sessions_incremented = true;
 	}
 
+	LOG_DEBUG("CLIENTTHREAD", "Calling NoticeThreadInit");
 	NoticeThreadInit(t);
+	LOG_DEBUG("CLIENTTHREAD", "Thread initialization complete");
 
 	cedar = s->Cedar;
 
@@ -1508,6 +1588,8 @@ void ClientThread(THREAD *t, void *param)
 
 		Debug("Trying to Connect to Server... (%u / %u)\n", s->CurrentRetryCount + 0,
 			s->ClientOption->NumRetry);
+		
+		LOG_INFO("CLIENTTHREAD", "Calling SessionConnect - attempt %u", s->CurrentRetryCount + 1);
 
 		// Initialize
 //		s->TotalRecvSize = s->TotalRecvSizeReal = 
@@ -1517,7 +1599,14 @@ void ClientThread(THREAD *t, void *param)
 		// Connect
 		s->ClientStatus = CLIENT_STATUS_CONNECTING;
 		s->Halt = false;
+		
+		printf("[ClientThread] Calling SessionConnect NOW...\n");
+		fflush(stdout);
 		SessionConnect(s);
+		printf("[ClientThread] SessionConnect RETURNED\n");
+		fflush(stdout);
+		LOG_INFO("CLIENTTHREAD", "SessionConnect returned with Err=%u", s->Err);
+		
 		if (s->UserCanceled)
 		{
 			s->Err = ERR_USER_CANCEL;
@@ -2088,8 +2177,22 @@ SESSION *NewClientSessionEx(CEDAR *cedar, CLIENT_OPTION *option, CLIENT_AUTH *au
 	}
 
 	// Create a client thread
+	printf("[NewClientSessionEx] *** ABOUT TO CREATE CLIENTTHREAD *** s=%p\n", s);
+	fflush(stdout);
+	LOG_INFO("SESSION", "Creating ClientThread for session %p", s);
+	
 	t = NewThread(ClientThread, (void *)s);
+	
+	printf("[NewClientSessionEx] *** NEWTHREAD RETURNED t=%p *** Now calling WaitThreadInit...\n", t);
+	fflush(stdout);
+	LOG_INFO("SESSION", "NewThread returned, waiting for thread initialization...");
+	
 	WaitThreadInit(t);
+	
+	printf("[NewClientSessionEx] *** WAITTHREADINIT COMPLETED *** Thread initialized successfully\n");
+	fflush(stdout);
+	LOG_INFO("SESSION", "ClientThread initialized successfully");
+	
 	ReleaseThread(t);
 
 	return s;
@@ -2214,10 +2317,19 @@ void if_free(SESSION *s);
 // Create a server session
 SESSION *NewServerSession(CEDAR *cedar, CONNECTION *c, HUB *h, char *username, POLICY *policy)
 {
+#ifdef UNIX_IOS
+	// iOS client: Server sessions not supported
+	return NULL;
+#else
 	return NewServerSessionEx(cedar, c, h, username, policy, false, NULL);
+#endif
 }
 SESSION *NewServerSessionEx(CEDAR *cedar, CONNECTION *c, HUB *h, char *username, POLICY *policy, bool inproc_mode, UCHAR *ipc_mac_address)
 {
+#ifdef UNIX_IOS
+	// iOS client: Server sessions not supported
+	return NULL;
+#else
 	SESSION *s;
 	char name[MAX_SIZE];
 	char hub_name_upper[MAX_SIZE];
@@ -2370,6 +2482,7 @@ SESSION *NewServerSessionEx(CEDAR *cedar, CONNECTION *c, HUB *h, char *username,
 
 
 	return s;
+#endif // UNIX_IOS
 }
 
 // Check whether the specified MAC address is IPC address

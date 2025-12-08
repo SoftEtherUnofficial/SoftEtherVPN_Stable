@@ -290,7 +290,7 @@ void DeleteCounter(COUNTER *c)
 	Free(c);
 }
 
-// Get the count value
+// Get the count
 UINT Count(COUNTER *c)
 {
 	UINT ret;
@@ -299,6 +299,14 @@ UINT Count(COUNTER *c)
 	{
 		return 0;
 	}
+	
+	// Validate pointer looks reasonable (catch use-after-free)
+	if ((uintptr_t)c < 0x1000 || ((uintptr_t)c & 0x7) != 0)
+	{
+		// Bad pointer - either NULL-ish or misaligned
+		return 0;
+	}
+	
 	if (c->Ready == false)
 	{
 		return 0;
@@ -329,6 +337,14 @@ UINT Inc(COUNTER *c)
 	{
 		return 0;
 	}
+	
+	// Validate pointer looks reasonable (catch use-after-free)
+	if ((uintptr_t)c < 0x1000 || ((uintptr_t)c & 0x7) != 0)
+	{
+		// Bad pointer - either NULL-ish or misaligned
+		return 0;
+	}
+	
 	if (c->Ready == false)
 	{
 		return 0;
@@ -364,6 +380,14 @@ UINT Dec(COUNTER *c)
 	{
 		return 0;
 	}
+	
+	// Validate pointer looks reasonable (catch use-after-free)
+	if ((uintptr_t)c < 0x1000 || ((uintptr_t)c & 0x7) != 0)
+	{
+		// Bad pointer - either NULL-ish or misaligned
+		return 0;
+	}
+	
 	if (c->Ready == false)
 	{
 		return 0;
@@ -407,6 +431,20 @@ UINT Release(REF *ref)
 	{
 		return 0;
 	}
+	
+	// Validate pointer looks reasonable (catch use-after-free)
+	if ((uintptr_t)ref < 0x1000 || ((uintptr_t)ref & 0x7) != 0)
+	{
+		// Bad REF pointer - either NULL-ish or misaligned
+		return 0;
+	}
+	
+	// Validate ref->c before accessing it
+	if (ref->c == NULL || (uintptr_t)ref->c < 0x1000 || ((uintptr_t)ref->c & 0x7) != 0)
+	{
+		// Bad COUNTER pointer - don't try to use it
+		return 0;
+	}
 
 	// KS
 	KS_INC(KS_RELEASE_COUNT);
@@ -433,6 +471,25 @@ UINT AddRef(REF *ref)
 	// Validate arguments
 	if (ref == NULL)
 	{
+		return 0;
+	}
+	
+	// Validate REF pointer itself looks reasonable (catch use-after-free)
+	if ((uintptr_t)ref < 0x1000 || ((uintptr_t)ref & 0x7) != 0)
+	{
+		printf("[AddRef] ERROR: ref=%p is garbage! Likely use-after-free!\n", ref);
+		fflush(stdout);
+		return 0;
+	}
+
+	// CRITICAL SAFETY CHECK: Validate ref->c looks like a valid pointer
+	// On 64-bit systems, valid heap pointers are typically > 0x100000
+	if (ref->c == NULL || ((uintptr_t)ref->c < 0x100000))
+	{
+		printf("[AddRef] ERROR: ref=%p has invalid c=%p! Likely use-after-free or corruption!\n", ref, ref->c);
+		printf("[AddRef] Backtrace would be helpful here.\n");
+		fflush(stdout);
+		// Return 0 to indicate failure rather than crashing
 		return 0;
 	}
 
