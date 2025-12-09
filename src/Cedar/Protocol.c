@@ -103,7 +103,7 @@
 // SoftEther protocol related routines
 
 #include "CedarPch.h"
-#include "../vpn_logging.h"
+#include "../iOS/utils/vpn_logging.h"
 
 static UCHAR ssl_packet_start[3] = {0x17, 0x03, 0x00};
 

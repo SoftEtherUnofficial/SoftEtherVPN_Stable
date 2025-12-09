@@ -259,9 +259,15 @@ typedef	unsigned int		BOOL;
 
 // bool type
 #ifndef	WIN32COM_CPP
+#if defined(UNIX_MACOS) || defined(UNIX_IOS)
+// On macOS/iOS, use standard bool from stdbool.h to avoid type conflicts
+#include <stdbool.h>
+#else
+// On other platforms, define bool as unsigned int (SoftEther convention)
 typedef	unsigned int		bool;
 #define	true				1
 #define	false				0
+#endif
 #endif	// WIN32COM_CPP
 
 // 32bit integer type

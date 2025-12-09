@@ -1,0 +1,171 @@
+# =========================
+# Swift Package Manager
+# =========================
+.build/
+.swiftpm/
+Package.resolved
+*.xcodeproj
+xcuserdata/
+DerivedData/
+
+# =========================
+# Xcode
+# =========================
+*.xcworkspace
+!*.xcworkspace/contents.xcworkspacedata
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+timeline.xctimeline
+playground.xcworkspace
+
+# =========================
+# macOS
+# =========================
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# =========================
+# C/C++ Build Artifacts
+# =========================
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+*.app
+*.i*86
+*.x86_64
+*.hex
+
+# Debug files
+*.dSYM/
+*.su
+*.idb
+*.pdb
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# =========================
+# IDE & Editor Files
+# =========================
+# VS Code
+.vscode/
+*.code-workspace
+
+# JetBrains IDEs
+.idea/
+*.iml
+
+# Vim
+*.swp
+*.swo
+*~
+
+# Emacs
+*~
+\#*\#
+/.emacs.desktop
+/.emacs.desktop.lock
+*.elc
+auto-save-list
+tramp
+
+# =========================
+# Build Directories
+# =========================
+build/
+Build/
+out/
+output/
+bin/
+obj/
+lib/
+tmp/
+temp/
+
+# =========================
+# SoftEther Specific
+# =========================
+# Compiled binaries
+src/bin/vpnserver
+src/bin/vpnclient
+src/bin/vpnbridge
+src/bin/vpncmd
+
+# Generated files
+*.log
+*.bak
+*.tmp
+
+# Configuration files with sensitive data
+*.config
+vpn_server.config
+vpn_client.config
+vpn_bridge.config
+
+# =========================
+# Security - Never commit these
+# =========================
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+!src/bin/hamcore/**/*.crt
+
+# Password/credential files
+*.password
+*.credentials
+*.secret
+
+# =========================
+# Testing
+# =========================
+*.gcov
+*.gcda
+*.gcno
+coverage/
+.coverage
+htmlcov/
+
+# =========================
+# Misc
+# =========================
+*.orig
+*.rej
+*.patch
+.env
+.env.local
+.env.*.local
+
+# =========================
+# Activity/Session Logs
+# =========================
+activity.log
+*.session

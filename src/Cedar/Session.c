@@ -103,7 +103,7 @@
 // Session Manager
 
 #include "CedarPch.h"
-#include "../vpn_logging.h"
+#include "../iOS/utils/vpn_logging.h"
 
 // Main routine of the session
 void SessionMain(SESSION *s)
