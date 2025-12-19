@@ -2038,6 +2038,7 @@ bool PasswordPrompt(char *password, UINT size)
 		}
 		else if (c == 0xE0)
 		{
+#ifdef OS_WIN32
 			// Read one more character
 			c = getch();
 			if (c == 0x4B || c == 0x53)
@@ -2045,6 +2046,7 @@ bool PasswordPrompt(char *password, UINT size)
 				// Backspace
 				goto BACKSPACE;
 			}
+#endif
 		}
 		else if (c == 0x08)
 		{

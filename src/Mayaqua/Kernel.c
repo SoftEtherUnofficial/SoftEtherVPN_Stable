@@ -1043,6 +1043,33 @@ void ThreadPoolProc(THREAD *t, void *param)
 		}
 
 		thread = pd->Thread;
+		
+		// Validate thread pointer before accessing it
+		if (thread == NULL || (uintptr_t)thread < 0x1000 || ((uintptr_t)thread & 0x7) != 0)
+		{
+			printf("[ThreadPoolProc] ERROR: pd->Thread=%p is garbage! Skipping...\n", thread);
+			fflush(stdout);
+			continue;
+		}
+		
+		// IMPORTANT: Capture these BEFORE thread executes, as thread may be freed during execution
+		void *user_param = thread->param;
+		THREAD_PROC *user_proc = pd->ThreadProc;
+		REF *thread_ref = thread->ref;  // Capture ref for later checking
+		EVENT *release_event = thread->release_event;  // Capture event for waiting
+		
+		// Validate captured pointers
+		if (thread_ref == NULL || release_event == NULL)
+		{
+			printf("[ThreadPoolProc] ERROR: thread_ref=%p or release_event=%p is NULL! Skipping...\n", thread_ref, release_event);
+			fflush(stdout);
+			continue;
+		}
+		
+		// AddRef to thread_ref and release_event to prevent them from being freed
+		AddRef(thread_ref);
+		AddRef(release_event->ref);
+		
 		thread->ThreadId = ThreadId();
 
 		// Initialization is completed
@@ -1058,8 +1085,10 @@ void ThreadPoolProc(THREAD *t, void *param)
 			SetThreadName(thread->ThreadId, "Unknown", 0);
 		}
 
-		// Run the thread procedure
-		pd->ThreadProc(pd->Thread, thread->param);
+		// Run the thread procedure - use captured param!
+		printf("[ThreadPoolProc] Running user_proc=%p with thread=%p, user_param=%p\n", user_proc, thread, user_param);
+		fflush(stdout);
+		user_proc(thread, user_param);
 
 		// Set the thread name
 		SetThreadName(thread->ThreadId, NULL, 0);
@@ -1088,17 +1117,24 @@ void ThreadPoolProc(THREAD *t, void *param)
 
 		Free(ee);
 
+		// Wait for thread to complete using captured ref (thread struct may be freed!)
 		while (true)
 		{
-			if (Count(thread->ref->c) <= 1)
+			// Use captured thread_ref, not thread->ref
+			if (Count(thread_ref->c) <= 1)
 			{
 				break;
 			}
 
-			Wait(thread->release_event, 256);
+			// Use captured release_event, not thread->release_event
+			Wait(release_event, 256);
 		}
 
 		ReleaseThread(thread);
+		
+		// Release our references to prevent memory leak
+		Release(thread_ref);
+		ReleaseEvent(release_event);
 
 #ifdef	OS_WIN32
 		// For Win32: Recover the priority of the thread
@@ -1257,6 +1293,7 @@ void CleanupThread(THREAD *t)
 		Free(t->Name);
 	}
 
+	// Free the thread structure
 	Free(t);
 
 	current_num_thread--;

@@ -309,9 +309,9 @@ OS_DISPATCH_TABLE *UnixGetDispatchTable()
 	return &t;
 }
 
-static void *signal_received_for_ignore(int sig, siginfo_t *info, void *ucontext) 
+static void signal_received_for_ignore(int sig, siginfo_t *info, void *ucontext) 
 {
-	return NULL;
+	// iOS archive build: signal handler must return void, not void*
 }
 
 // Ignore the signal flew to the thread
@@ -1195,6 +1195,10 @@ bool UnixIsSupportedOs()
 // Run a specified command
 bool UnixRunW(wchar_t *filename, wchar_t *arg, bool hide, bool wait)
 {
+#ifdef UNIX_IOS
+	// iOS: fork/exec not available in Network Extension
+	return false;
+#else
 	char *filename8 = CopyUniToUtf(filename);
 	char *arg8 = CopyUniToUtf(arg);
 	bool ret = UnixRun(filename8, arg8, hide, wait);
@@ -1203,9 +1207,14 @@ bool UnixRunW(wchar_t *filename, wchar_t *arg, bool hide, bool wait)
 	Free(arg8);
 
 	return ret;
+#endif
 }
 bool UnixRun(char *filename, char *arg, bool hide, bool wait)
 {
+#ifdef UNIX_IOS
+	// iOS: fork/exec not available in Network Extension
+	return false;
+#else
 	TOKEN_LIST *t;
 	UINT ret;
 	// Validate arguments
@@ -1283,6 +1292,7 @@ bool UnixRun(char *filename, char *arg, bool hide, bool wait)
 
 		return true;
 	}
+#endif  // !UNIX_IOS
 }
 
 // Initialize the daemon
@@ -2302,6 +2312,7 @@ void UnixInit()
 	// Get the Process ID
 	current_process_id = getpid();
 
+#ifndef UNIX_IOS  // iOS: Skip setrlimit - not available in Network Extension
 #ifdef	RLIMIT_CORE
 	UnixSetResourceLimit(RLIMIT_CORE, max_memory);
 #endif	// RLIMIT_CORE
@@ -2337,6 +2348,7 @@ void UnixInit()
 #ifdef	RLIMIT_NPROC
 	UnixSetResourceLimit(RLIMIT_NPROC, UNIX_MAX_CHILD_PROCESSES);
 #endif	// RLIMIT_NPROC
+#endif  // !UNIX_IOS
 
 	// Write a value to the threads-max of the proc file system
 	o = UnixFileCreate("/proc/sys/kernel/threads-max");
@@ -2722,7 +2734,9 @@ void UnixStopService(char *name)
 			Format(tmp, sizeof(tmp), "killall -KILL %s", name);
 
 			UniPrint(_UU("UNIX_SVC_STOP_FAILED"), svc_title);
+#ifndef UNIX_IOS  // iOS: system() not available
 			system(tmp);
+#endif
 		}
 	}
 

@@ -218,15 +218,40 @@ char *OsTypeToStr(UINT type)
 // Initialization
 void OSInit()
 {
+#ifdef UNIX_IOS
+	extern void NSLog(void *format, ...);
+	extern void *__CFStringMakeConstantString(const char *);
+	NSLog(__CFStringMakeConstantString("[OSInit] ENTRY"));
+#endif
+
 	// Get the dispatch table
-#ifdef	OS_WIN32
+#ifdef OS_WIN32
 	os = Win32GetDispatchTable();
 #else	// OS_WIN32
 	os = UnixGetDispatchTable();
 #endif	// OS_WIN32
 
+#ifdef UNIX_IOS
+	NSLog(__CFStringMakeConstantString("[OSInit] Dispatch table address: %p"), os);
+	if (os != NULL) {
+		NSLog(__CFStringMakeConstantString("[OSInit] Dispatch table functions: Init=%p, GetSystemTime=%p"),
+			os->Init, os->GetSystemTime);
+	}
+	
+	// iOS SPECIFIC: Replace the Init pointer with our iOS-specific UnixInit
+	// The dispatch table from UnixGetDispatchTable() points to the original UnixInit,
+	// but we have an iOS-specific version that skips setrlimit
+	extern void UnixInit();
+	NSLog(__CFStringMakeConstantString("[OSInit] Swapping Init pointer from %p to %p"),
+		os->Init, UnixInit);
+	os->Init = UnixInit;
+	NSLog(__CFStringMakeConstantString("[OSInit] Calling our iOS UnixInit..."));
+	UnixInit();
+	NSLog(__CFStringMakeConstantString("[OSInit] UnixInit returned"));
+#else
 	// Calling the OS-specific initialization function
 	os->Init();
+#endif
 }
 
 // Release

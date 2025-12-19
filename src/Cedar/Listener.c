@@ -104,6 +104,11 @@
 
 #include "CedarPch.h"
 
+// iOS archive build forward declarations
+#ifdef UNIX_IOS
+bool ListenerRUDPRpcRecvProc(RUDP_STACK *r, UDPPACKET *p);
+#endif
+
 static bool disable_dos = false;
 static UINT max_connections_per_ip = DEFAULT_MAX_CONNECTIONS_PER_IP;
 static UINT max_unestablished_connections = DEFAULT_MAX_UNESTABLISHED_CONNECTIONS;
@@ -682,16 +687,16 @@ void ListenerTCPMainLoop(LISTENER *r)
 			}
 			else if (r->Protocol == LISTENER_RUDP)
 			{
-				s = ListenRUDPEx(VPN_RUDP_SVC_NAME, NULL, ListenerRUDPRpcRecvProc, NULL, 0, false, false, r->NatTGlobalUdpPort, r->RandPortId);
+				s = ListenRUDPEx(VPN_RUDP_SVC_NAME, NULL, (RUDP_STACK_RPC_RECV_PROC *)ListenerRUDPRpcRecvProc, NULL, 0, false, false, r->NatTGlobalUdpPort, r->RandPortId);
 			}
 			else if (r->Protocol == LISTENER_ICMP)
 			{
-				s = ListenRUDP(VPN_RUDP_SVC_NAME, NULL, ListenerRUDPRpcRecvProc, NULL, MAKE_SPECIAL_PORT(IP_PROTO_ICMPV4),
+				s = ListenRUDP(VPN_RUDP_SVC_NAME, NULL, (RUDP_STACK_RPC_RECV_PROC *)ListenerRUDPRpcRecvProc, NULL, MAKE_SPECIAL_PORT(IP_PROTO_ICMPV4),
 					true, false);
 			}
 			else if (r->Protocol == LISTENER_DNS)
 			{
-				s = ListenRUDP(VPN_RUDP_SVC_NAME, NULL, ListenerRUDPRpcRecvProc, NULL, 53, true, true);
+				s = ListenRUDP(VPN_RUDP_SVC_NAME, NULL, (RUDP_STACK_RPC_RECV_PROC *)ListenerRUDPRpcRecvProc, NULL, 53, true, true);
 			}
 			else if (r->Protocol == LISTENER_REVERSE)
 			{
