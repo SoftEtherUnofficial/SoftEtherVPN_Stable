@@ -292,9 +292,10 @@
 #define	NUM_TCP_CONNECTION_FOR_UDP_RECOVERY	2	// Maximum number of connections when using UDP recovery
 
 #ifdef UNIX_IOS
-// iOS: Fast polling for throughput (2ms), but Select returns immediately when data ready
-#define	SELECT_TIME					VPN_GP(GP_SELECT_TIME, 2)			// 2ms polling
-#define	SELECT_TIME_FOR_NAT			VPN_GP(GP_SELECT_TIME_FOR_NAT, 2)	// 2ms for NAT
+// iOS: Ultra-fast polling (1ms) for minimum latency. Select returns immediately when data ready.
+// CRITICAL: 2ms was too slow - each loop iteration adds SELECT_TIME to total latency
+#define	SELECT_TIME					VPN_GP(GP_SELECT_TIME, 1)			// 1ms polling (minimum practical)
+#define	SELECT_TIME_FOR_NAT			VPN_GP(GP_SELECT_TIME_FOR_NAT, 1)	// 1ms for NAT
 #else
 #define	SELECT_TIME					VPN_GP(GP_SELECT_TIME, 256)
 #define	SELECT_TIME_FOR_NAT			VPN_GP(GP_SELECT_TIME_FOR_NAT, 30)
